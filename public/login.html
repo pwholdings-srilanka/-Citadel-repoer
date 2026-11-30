@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Log in · Citadel Invoice Portal</title>
+  <link rel="icon" type="image/png" href="/img/citadel-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/app.css">
+  <script src="/js/ui.js" defer></script>
+  <script src="/js/background.js" defer></script>
+  <script src="/js/login.js" defer></script>
+</head>
+<body>
+  <main class="login">
+    <form class="card" id="login-form" novalidate>
+      <img class="logo" src="/img/citadel-logo.png" alt="Citadel Residences">
+      <h1>WhatsApp Invoice Portal</h1>
+      <p class="lead">Enter your 6-digit passcode to continue.</p>
+
+      <div class="otp" id="otp">
+        <input inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="one-time-code" aria-label="Digit 1">
+        <input inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="off" aria-label="Digit 2">
+        <input inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="off" aria-label="Digit 3">
+        <input inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="off" aria-label="Digit 4">
+        <input inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="off" aria-label="Digit 5">
+        <input inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="off" aria-label="Digit 6">
+      </div>
+
+      <div class="msg" id="msg" role="alert"></div>
+
+      <button class="btn primary" id="login-btn" type="submit"></button>
+
+      <div class="foot">Forgot the passcode? Ask the portal administrator.</div>
+    </form>
+  </main>
+</body>
+</html>

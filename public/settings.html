@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Settings · Citadel Invoice Portal</title>
+  <link rel="icon" type="image/png" href="/img/citadel-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/app.css">
+  <script src="/js/ui.js" defer></script>
+  <script src="/js/background.js" defer></script>
+  <script src="/js/navbar.js" defer></script>
+  <script src="/js/settings.js" defer></script>
+  <script src="/js/template-editor.js" defer></script>
+</head>
+<body>
+  <app-navbar active="settings"></app-navbar>
+  <main>
+    <div class="page">
+      <div class="page-head">
+        <div>
+          <h1>Settings</h1>
+          <p class="muted">Connect the accounts the portal uses to read and send invoices.</p>
+        </div>
+      </div>
+      <div class="grid" id="content" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))"></div>
+      <div class="card card-b" id="template-card" style="margin-top:18px"></div>
+    </div>
+  </main>
+</body>
+</html>

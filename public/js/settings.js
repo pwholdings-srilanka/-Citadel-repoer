@@ -1,0 +1,260 @@
+// Settings: Zoho Books connection + WhatsApp linking (QR code, live updates).
+
+(() => {
+  const { icon, esc, toast, confirmDialog, busy, api, fmtDateTime, ago } = window.UI;
+  const root = document.getElementById("content");
+
+  // Message passed back from /zoho/callback (?zoho=connected | ?zoho=error&msg=...)
+  const qs = new URLSearchParams(location.search);
+  let flash = null;
+  if (qs.get("zoho") === "connected") toast("Zoho Books connected");
+  if (qs.get("zoho") === "error") flash = qs.get("msg") || "Connecting to Zoho Books failed.";
+  if (qs.has("zoho")) history.replaceState(null, "", "/settings");
+
+  let zoho = null; // last status from /api/zoho/status
+
+  const PILL = {
+    connected: '<span class="pill ok"><i></i>Connected</span>',
+    expired: '<span class="pill err"><i></i>Sign-in expired</span>',
+    disconnected: '<span class="pill neutral"><i></i>Not connected</span>',
+    not_configured: '<span class="pill warn"><i></i>Setup needed</span>',
+    loading: '<span class="pill neutral"><span class="spin" style="width:10px;height:10px"></span>Checking</span>',
+  };
+
+  const banner = (kind, title, text) =>
+    `<div class="banner ${kind}">${icon("alert")}<div><b>${esc(title)}</b>${text ? `<p>${esc(text)}</p>` : ""}</div></div>`;
+
+  function zohoCard() {
+    const s = zoho || { state: "loading" };
+    const head = `
+      <div class="svc-h">
+        <div class="logo z">${icon("book")}</div>
+        <div><h2>Zoho Books</h2><span class="muted">Reads open invoices, PDFs and resident phone numbers</span></div>
+        ${PILL[s.state] || PILL.disconnected}
+      </div>`;
+
+    let body = "";
+    if (s.state === "loading") {
+      body = `<div style="margin-top:18px;display:grid;gap:10px">
+        <span class="sk" style="width:70%"></span><span class="sk" style="width:55%"></span><span class="sk" style="width:62%"></span></div>`;
+    } else if (s.state === "not_configured") {
+      body = banner("warn", "Zoho settings are missing in .env", (s.problems || []).join(". ") + ".") +
+        `<p class="muted" style="margin:14px 0 0">Fix the .env file, then restart the portal server.</p>`;
+    } else if (s.state === "disconnected") {
+      body = `<p class="muted" style="margin:16px 0">Sign in with a Zoho account that can view invoices and contacts.
+        You’ll be sent to Zoho to approve access, then brought back here.</p>
+        <a class="btn primary" href="/auth/zoho">${icon("book")}Connect Zoho Books</a>`;
+    } else {
+      const expired = s.state === "expired";
+      body = `
+        ${expired ? banner("err", "Zoho sign-in is no longer valid", s.lastError || "Access may have been revoked in Zoho. Reconnect to continue.") : ""}
+        ${!expired && s.lastError ? banner("warn", "Last check didn’t reach Zoho", `${s.lastError}. The connection is kept; it will retry automatically.`) : ""}
+        <dl class="kv">
+          <dt>Organization</dt><dd>${esc(s.orgName || "—")}</dd>
+          <dt>Organization ID</dt><dd>${esc(s.orgId || "—")}</dd>
+          <dt>Data centre</dt><dd>${esc(s.dataCentre || "—")}</dd>
+          <dt>Connected</dt><dd>${esc(fmtDateTime(s.connectedAt) || "—")}</dd>
+          <dt>Last checked</dt><dd>${esc(ago(s.lastCheckedAt) || "—")}</dd>
+        </dl>
+        <div class="svc-acts">
+          ${expired
+            ? `<a class="btn primary" href="/auth/zoho">${icon("refresh")}Reconnect Zoho Books</a>`
+            : `<button class="btn ghost" data-act="zcheck">${icon("refresh")}Check connection</button>`}
+          <button class="btn danger" data-act="zdisconnect">Disconnect</button>
+        </div>`;
+    }
+
+    return `<div class="card card-b svc-card">
+      ${head}
+      ${flash ? banner("err", "Couldn’t connect Zoho Books", flash) : ""}
+      ${body}
+    </div>`;
+  }
+
+  // ---------------- WhatsApp ----------------
+  let wa = null; // last status from /api/whatsapp/status or the live event stream
+  let countdownTimer = null;
+
+  const WA_PILL = {
+    connected: '<span class="pill ok live"><i></i>Connected</span>',
+    connecting: '<span class="pill warn"><span class="spin" style="width:10px;height:10px"></span>Reconnecting</span>',
+    starting: '<span class="pill warn"><span class="spin" style="width:10px;height:10px"></span>Starting</span>',
+    qr: '<span class="pill neutral"><i></i>Waiting for scan</span>',
+    qr_expired: '<span class="pill neutral"><i></i>Not linked</span>',
+    logged_out: '<span class="pill err"><i></i>Removed from phone</span>',
+    idle: '<span class="pill neutral"><i></i>Not linked</span>',
+    loading: '<span class="pill neutral"><span class="spin" style="width:10px;height:10px"></span>Checking</span>',
+  };
+
+  const initials = (name) =>
+    (name || "WA").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
+
+  function qrBlock(s) {
+    let inner = "";
+    let over = "";
+    if (s.phase === "qr" && s.qrSvg) inner = s.qrSvg; // SVG generated by our own server
+    if (s.phase === "starting" || s.phase === "idle" || s.phase === "loading") {
+      over = `<div class="over"><span class="spin" style="width:28px;height:28px;color:var(--brand)"></span><span class="muted">Starting WhatsApp session…</span></div>`;
+    }
+    if (s.phase === "qr_expired" || s.phase === "logged_out") {
+      over = `<div class="over">${icon("clock")}<b>${s.phase === "qr_expired" ? "QR code expired" : "Link again"}</b>
+        <button class="btn primary sm" data-act="walink">${icon("refresh")}Get a new code</button></div>`;
+    }
+    return `
+      <div class="qr-wrap">
+        <div class="qr">${inner}${over}</div>
+        <div>
+          <h3 style="margin-bottom:8px">Link the office WhatsApp</h3>
+          <ol class="steps">
+            <li>Open WhatsApp on the office phone</li>
+            <li>Tap Menu or Settings, then Linked devices</li>
+            <li>Tap Link a device and point the phone at this code</li>
+          </ol>
+          <p class="muted" style="font-size:13px;margin:12px 0 0" id="qr-note">${
+            s.phase === "qr" ? 'The code refreshes in <b id="qr-t">0:00</b>. Keep this page open.' : ""
+          }</p>
+        </div>
+      </div>`;
+  }
+
+  function whatsappCard() {
+    const s = wa || { phase: "loading" };
+    let body;
+
+    if (s.phase === "connected" || (s.phase === "connecting" && s.linked)) {
+      body = `
+        ${s.phase === "connecting" ? banner("warn", "Reconnecting to WhatsApp", s.lastError || "The connection dropped. Reconnecting automatically…") : ""}
+        <div class="wa-me">
+          <div class="av">${esc(initials(s.name))}</div>
+          <div class="who"><b>${esc(s.name || "Office WhatsApp")}</b><div class="phone">${esc(s.number || "")}</div></div>
+          ${s.phase === "connected" ? icon("check") : ""}
+        </div>
+        <dl class="kv">
+          <dt>Linked as</dt><dd>Citadel Portal · ${esc(s.device || "")}</dd>
+          <dt>Linked on</dt><dd>${esc(fmtDateTime(s.linkedAt) || "—")}</dd>
+          <dt>Connected since</dt><dd>${esc(s.connectedSince ? fmtDateTime(s.connectedSince) : "Reconnecting…")}</dd>
+        </dl>
+        <button class="btn danger" data-act="wadisconnect">Disconnect WhatsApp</button>`;
+    } else {
+      body = `${s.phase === "logged_out" ? banner("err", "WhatsApp was unlinked from the phone", s.lastError) : ""}${qrBlock(s)}`;
+    }
+
+    return `<div class="card card-b svc-card">
+      <div class="svc-h">
+        <div class="logo w">${icon("wa", "fill")}</div>
+        <div><h2>WhatsApp</h2><span class="muted">Sends the invoice PDF and message from the office number</span></div>
+        ${WA_PILL[s.phase] || WA_PILL.idle}
+      </div>
+      ${body}
+    </div>`;
+  }
+
+  // QR refresh countdown (server tells us when the current code expires)
+  function startCountdown() {
+    clearInterval(countdownTimer);
+    if (wa?.phase !== "qr" || !wa.qrExpiresAt) return;
+    const tick = () => {
+      const el = document.getElementById("qr-t");
+      if (!el) return clearInterval(countdownTimer);
+      const secs = Math.max(0, Math.ceil((wa.qrExpiresAt - Date.now()) / 1000));
+      el.textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+    };
+    tick();
+    countdownTimer = setInterval(tick, 1000);
+  }
+
+  async function startLinking() {
+    const { ok, data } = await api("/api/whatsapp/link", { method: "POST" });
+    if (!ok) toast(data.error || "Couldn’t start WhatsApp");
+    else applyWa(data);
+  }
+
+  function applyWa(next) {
+    const before = wa?.phase;
+    wa = next;
+    render();
+    if (before && before !== "connected" && next.phase === "connected") toast("WhatsApp connected");
+    // Navbar pill follows along without waiting for its 10 s poll
+    document.querySelector("app-navbar")?.setAttribute("wa-status", next.status);
+  }
+
+  // Live updates while the page is open
+  function listen() {
+    const es = new EventSource("/api/whatsapp/events");
+    let first = true;
+    es.onmessage = (e) => {
+      const next = JSON.parse(e.data);
+      applyWa(next);
+      // Opening Settings while not linked starts a QR session automatically
+      if (first && next.phase === "idle") startLinking();
+      first = false;
+    };
+    // EventSource reconnects by itself after errors
+  }
+
+  function render() {
+    root.innerHTML = zohoCard() + whatsappCard();
+    startCountdown();
+  }
+
+  async function loadStatus() {
+    try {
+      const { ok, data } = await api("/api/zoho/status");
+      if (!ok) throw new Error();
+      zoho = data;
+    } catch {
+      zoho = { state: "disconnected" };
+      flash = "Couldn’t load the Zoho connection status from the portal server.";
+    }
+    render();
+  }
+
+  root.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-act]");
+    if (!b) return;
+
+    if (b.dataset.act === "walink") {
+      await busy(b, "Starting…", startLinking);
+    }
+
+    if (b.dataset.act === "wadisconnect") {
+      const yes = await confirmDialog({
+        title: "Disconnect WhatsApp?",
+        text: "Sending stops until you scan a new QR code. The office phone will show this device as removed.",
+        confirmLabel: "Disconnect",
+        danger: true,
+      });
+      if (!yes) return;
+      const { data } = await busy(b, "Disconnecting…", () => api("/api/whatsapp/disconnect", { method: "POST" }));
+      applyWa(data);
+      toast("WhatsApp disconnected");
+    }
+
+    if (b.dataset.act === "zcheck") {
+      flash = null;
+      const { ok, data } = await busy(b, "Checking…", () => api("/api/zoho/check", { method: "POST" }));
+      if (data.status) zoho = data.status;
+      render();
+      toast(ok ? "Zoho Books connection is working" : "Couldn’t reach Zoho Books");
+    }
+
+    if (b.dataset.act === "zdisconnect") {
+      const yes = await confirmDialog({
+        title: "Disconnect Zoho Books?",
+        text: "Invoices will stop syncing until you connect again. Sent history is kept.",
+        confirmLabel: "Disconnect",
+        danger: true,
+      });
+      if (!yes) return;
+      const { data } = await busy(b, "Disconnecting…", () => api("/api/zoho/disconnect", { method: "POST" }));
+      flash = null;
+      zoho = data.status || { state: "disconnected" };
+      render();
+      toast("Zoho Books disconnected");
+    }
+  });
+
+  render();
+  loadStatus();
+  listen();
+})();
