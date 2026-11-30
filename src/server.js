@@ -280,13 +280,13 @@ app.get('/api/invoices/unsent-count', (req, res) => {
   res.json({ count: invoices.cachedUnsentCount() });
 });
 
-// Invoice PDF straight from Zoho, shown in the browser
+// Invoice PDF straight from Zoho (using the water-bill or maintenance template), shown in the browser
 app.get('/api/invoices/:id/pdf', async (req, res) => {
   if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ error: 'Bad invoice id' });
   try {
-    const pdf = await zoho.request('GET', `/invoices/${req.params.id}`, { params: { accept: 'pdf' }, responseType: 'arraybuffer' });
+    const pdf = await invoices.fetchPdf(req.params.id);
     res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="invoice-${req.params.id}.pdf"` });
-    res.send(Buffer.from(pdf));
+    res.send(pdf);
   } catch (err) {
     res.status(502).type('text').send(`Couldn’t load the PDF from Zoho Books: ${zoho.describe(err)}`);
   }

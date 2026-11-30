@@ -174,10 +174,8 @@ async function run(jobId, list, cfg) {
           text = `🧪 TEST — meant for ${fresh.customer_name} (${cached?.phone || 'no number'})\n\n${text}`;
         }
 
-        // 3. PDF
-        const pdf = Buffer.from(
-          await zoho.request('GET', `/invoices/${row.invoice_id}`, { params: { accept: 'pdf' }, responseType: 'arraybuffer' })
-        );
+        // 3. PDF (uses water-bill or maintenance template based on invoice number)
+        const pdf = await invoices.fetchPdf(fresh);
 
         // 4. Recipient on WhatsApp?
         const [hit] = (await sock.onWhatsApp(row.phone)) || [];

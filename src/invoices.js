@@ -8,9 +8,13 @@ const history = require('./history');
 
 const CACHE_MS = 10 * 60 * 1000;
 const COUNTRY_CODE = String(process.env.DEFAULT_COUNTRY_CODE || '94').replace(/\D/g, '');
+const WATER_TEMPLATE = (process.env.ZOHO_WATER_TEMPLATE || 'test dulaksha template').trim();
+const MAINTENANCE_TEMPLATE = (process.env.ZOHO_MAINTENANCE_TEMPLATE || 'test_1.2').trim();
 
 let cache = null; // { syncedAt, invoices: [...], currency }
 let syncing = null;
+let templateCache = null; // { fetchedAt, templates: [...] }
+let templatesLoading = null;
 
 // ---- Phone numbers ----
 // Turns "077-123-4567", "+94-0771234567", "+94 77 123 4567", "94771234567" into "+94771234567".
@@ -148,4 +152,105 @@ function getCached(ids) {
 // Strip internal fields before sending to the browser
 const publicInvoice = ({ raw, contactFirstName, customerId, ...rest }) => rest;
 
-module.exports = { sync, getUnsent, cachedUnsentCount, getCached, publicInvoice, normalizePhone, phoneInfo };
+// ---- PDF Templates (water bills vs maintenance) ----
+const isWaterInvoice = (invoiceNumber) => /^WB/i.test(String(invoiceNumber || '').trim());
+
+/** Returns the Zoho PDF template name or ID to use for a given invoice number. */
+function templateForInvoice(invoiceNumber) {
+  return isWaterInvoice(invoiceNumber) ? WATER_TEMPLATE : MAINTENANCE_TEMPLATE;
+}
+
+async function listTemplates(refresh = false) {
+  if (!refresh && templateCache && Date.now() - templateCache.fetchedAt < CACHE_MS) {
+    return templateCache.templates;
+  }
+  if (templatesLoading) return templatesLoading;
+  templatesLoading = (async () => {
+    const data = await zoho.request('GET', '/invoices/templates');
+    const templates = data.templates || data.invoice_templates || [];
+    templateCache = { fetchedAt: Date.now(), templates };
+    return templates;
+  })();
+  try {
+    return await templatesLoading;
+  } finally {
+    templatesLoading = null;
+  }
+}
+
+function matchTemplate(templates, target) {
+  const needle = String(target || '').trim().toLowerCase();
+  if (!needle) return null;
+  return templates.find(
+    (t) => String(t.template_id || '').trim().toLowerCase() === needle
+      || String(t.template_name || '').trim().toLowerCase() === needle
+  ) || null;
+}
+
+/** Resolves a Zoho invoice PDF template name or ID to its numeric template_id. */
+async function resolveTemplateId(target) {
+  let templates = await listTemplates(false);
+  let hit = matchTemplate(templates, target);
+  if (!hit) {
+    templates = await listTemplates(true);
+    hit = matchTemplate(templates, target);
+  }
+  if (!hit) {
+    const names = templates.map((t) => t.template_name).filter(Boolean).join(', ') || 'none';
+    throw new zoho.ZohoError(`PDF template "${target}" was not found in Zoho Books (available: ${names}).`);
+  }
+  return String(hit.template_id);
+}
+
+/**
+ * Ensures the invoice uses the matching Zoho PDF template (water bill vs maintenance)
+ * and downloads its rendered PDF buffer.
+ */
+async function fetchPdf(invoiceOrId) {
+  const invoice = typeof invoiceOrId === 'object' && invoiceOrId !== null
+    ? invoiceOrId
+    : (await zoho.request('GET', `/invoices/${invoiceOrId}`)).invoice;
+  if (!invoice?.invoice_id) throw new zoho.ZohoError('Invoice not found in Zoho Books');
+
+  const wanted = templateForInvoice(invoice.invoice_number);
+  const templateId = await resolveTemplateId(wanted);
+
+  if (String(invoice.template_id || '') !== templateId) {
+    try {
+      await zoho.request('PUT', `/invoices/${invoice.invoice_id}/templates/${templateId}`);
+    } catch (err) {
+      if (err instanceof zoho.ZohoError && (err.status === 401 || err.status === 403)) {
+        throw new zoho.ZohoError(
+          `Permission needed to set PDF template "${wanted}" (${err.message}). Disconnect and Reconnect Zoho Books in Settings.`,
+          { code: err.code, status: err.status }
+        );
+      }
+      throw err;
+    }
+  }
+
+  const pdf = await zoho.request('GET', `/invoices/${invoice.invoice_id}`, {
+    params: { accept: 'pdf', template_id: templateId },
+    responseType: 'arraybuffer',
+  });
+  return Buffer.from(pdf);
+}
+
+function clearTemplateCache() {
+  templateCache = null;
+}
+
+module.exports = {
+  sync,
+  getUnsent,
+  cachedUnsentCount,
+  getCached,
+  publicInvoice,
+  normalizePhone,
+  phoneInfo,
+  isWaterInvoice,
+  templateForInvoice,
+  resolveTemplateId,
+  fetchPdf,
+  clearTemplateCache,
+};
