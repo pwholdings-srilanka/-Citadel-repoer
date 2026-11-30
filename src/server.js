@@ -181,6 +181,14 @@ app.post('/api/zoho/disconnect', async (req, res) => {
   res.json({ ok: true, status: zoho.status() });
 });
 
+app.get('/api/zoho/templates', async (req, res) => {
+  try {
+    res.json(await invoices.templateDiagnostics());
+  } catch (err) {
+    zohoFailure(res, err);
+  }
+});
+
 // ---- WhatsApp ----
 app.get('/api/whatsapp/status', (req, res) => {
   res.json(whatsapp.status());
@@ -284,8 +292,15 @@ app.get('/api/invoices/unsent-count', (req, res) => {
 app.get('/api/invoices/:id/pdf', async (req, res) => {
   if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ error: 'Bad invoice id' });
   try {
-    const pdf = await invoices.fetchPdf(req.params.id);
-    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="invoice-${req.params.id}.pdf"` });
+    const { pdf, invoiceNumber, templateName, templateId } = await invoices.fetchPdf(req.params.id, { withMeta: true });
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="invoice-${req.params.id}.pdf"`,
+      'Cache-Control': 'no-store',
+      'X-Invoice-Number': invoiceNumber || '',
+      'X-Invoice-Template': templateName,
+      'X-Invoice-Template-Id': templateId,
+    });
     res.send(pdf);
   } catch (err) {
     res.status(502).type('text').send(`Couldn’t load the PDF from Zoho Books: ${zoho.describe(err)}`);

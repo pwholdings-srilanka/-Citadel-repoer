@@ -202,11 +202,31 @@ async function resolveTemplateId(target) {
   return String(hit.template_id);
 }
 
+async function setInvoiceTemplate(invoice, templateId, wantedName) {
+  try {
+    await zoho.request('PUT', `/invoices/${invoice.invoice_id}/templates/${templateId}`);
+  } catch (err) {
+    if (err instanceof zoho.ZohoError && (err.status === 401 || err.status === 403)) {
+      throw new zoho.ZohoError(
+        `Permission needed to set PDF template "${wantedName}" (${err.message}). Disconnect and Reconnect Zoho Books in Settings.`,
+        { code: err.code, status: err.status }
+      );
+    }
+    if (err instanceof zoho.ZohoError && (err.status === 404 || err.status === 405)) {
+      await zoho.request('PUT', `/invoices/${invoice.invoice_id}`, {
+        data: { template_id: templateId },
+      });
+      return;
+    }
+    throw err;
+  }
+}
+
 /**
  * Ensures the invoice uses the matching Zoho PDF template (water bill vs maintenance)
  * and downloads its rendered PDF buffer.
  */
-async function fetchPdf(invoiceOrId) {
+async function fetchPdf(invoiceOrId, { withMeta = false } = {}) {
   const invoice = typeof invoiceOrId === 'object' && invoiceOrId !== null
     ? invoiceOrId
     : (await zoho.request('GET', `/invoices/${invoiceOrId}`)).invoice;
@@ -216,24 +236,27 @@ async function fetchPdf(invoiceOrId) {
   const templateId = await resolveTemplateId(wanted);
 
   if (String(invoice.template_id || '') !== templateId) {
-    try {
-      await zoho.request('PUT', `/invoices/${invoice.invoice_id}/templates/${templateId}`);
-    } catch (err) {
-      if (err instanceof zoho.ZohoError && (err.status === 401 || err.status === 403)) {
-        throw new zoho.ZohoError(
-          `Permission needed to set PDF template "${wanted}" (${err.message}). Disconnect and Reconnect Zoho Books in Settings.`,
-          { code: err.code, status: err.status }
-        );
-      }
-      throw err;
-    }
+    await setInvoiceTemplate(invoice, templateId, wanted);
   }
 
-  const pdf = await zoho.request('GET', `/invoices/${invoice.invoice_id}`, {
-    params: { accept: 'pdf', template_id: templateId },
-    responseType: 'arraybuffer',
-  });
-  return Buffer.from(pdf);
+  const pdf = Buffer.from(
+    await zoho.request('GET', `/invoices/${invoice.invoice_id}`, {
+      params: { accept: 'pdf', template_id: templateId },
+      responseType: 'arraybuffer',
+    })
+  );
+  return withMeta ? { pdf, invoiceNumber: invoice.invoice_number, templateName: wanted, templateId } : pdf;
+}
+
+async function templateDiagnostics() {
+  const templates = await listTemplates(true);
+  const waterMatch = matchTemplate(templates, WATER_TEMPLATE);
+  const maintenanceMatch = matchTemplate(templates, MAINTENANCE_TEMPLATE);
+  return {
+    water: { configured: WATER_TEMPLATE, matched: waterMatch ? { id: waterMatch.template_id, name: waterMatch.template_name } : null },
+    maintenance: { configured: MAINTENANCE_TEMPLATE, matched: maintenanceMatch ? { id: maintenanceMatch.template_id, name: maintenanceMatch.template_name } : null },
+    available: templates.map((t) => ({ id: t.template_id, name: t.template_name, default: Boolean(t.is_default) })),
+  };
 }
 
 function clearTemplateCache() {
@@ -252,5 +275,6 @@ module.exports = {
   templateForInvoice,
   resolveTemplateId,
   fetchPdf,
+  templateDiagnostics,
   clearTemplateCache,
 };

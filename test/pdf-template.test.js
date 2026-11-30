@@ -205,3 +205,41 @@ test('fetchPdf throws clear error when configured template does not exist in Zoh
     zoho.request = originalRequest;
   }
 });
+
+test('fetchPdf falls back to PUT /invoices/{id} when PUT /templates/{templateId} returns 404', async () => {
+  invoices.clearTemplateCache();
+  const calls = [];
+  const originalRequest = zoho.request;
+
+  zoho.request = async (method, reqPath, opts = {}) => {
+    calls.push({ method, reqPath, opts });
+    if (method === 'GET' && reqPath === '/invoices/templates') {
+      return {
+        templates: [
+          { template_id: '1001', template_name: 'test_1.2', is_default: true },
+          { template_id: '1003', template_name: 'test dulaksha template' },
+        ],
+      };
+    }
+    if (method === 'PUT' && reqPath === '/invoices/555/templates/1003') {
+      throw new zoho.ZohoError('Invalid URL', { status: 404 });
+    }
+    if (method === 'PUT' && reqPath === '/invoices/555') {
+      return { code: 0, message: 'success' };
+    }
+    if (method === 'GET' && reqPath === '/invoices/555' && opts.params?.accept === 'pdf') {
+      return Uint8Array.from([37, 80, 68, 70]);
+    }
+    throw new Error(`Unexpected call: ${method} ${reqPath}`);
+  };
+
+  try {
+    const res = await invoices.fetchPdf({ invoice_id: '555', invoice_number: 'WB0520', template_id: '1001' }, { withMeta: true });
+    assert.equal(res.pdf.toString('utf8'), '%PDF');
+    assert.equal(res.templateName, 'test dulaksha template');
+    assert.equal(res.templateId, '1003');
+    assert.deepEqual(calls[2].opts.data, { template_id: '1003' });
+  } finally {
+    zoho.request = originalRequest;
+  }
+});

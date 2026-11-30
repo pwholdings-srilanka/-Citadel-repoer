@@ -241,13 +241,14 @@ async function getAccessToken() {
 }
 
 // ---- API ----
-// GET/POST to Zoho Books v3. Retries once with a fresh token on 401.
-async function request(method, path, { params = {}, responseType = 'json', tokens } = {}) {
+// HTTP request to Zoho Books v3. Retries once with a fresh token on 401.
+async function request(method, path, { params = {}, data, responseType = 'json', tokens } = {}) {
   const run = async (token, apiDomain) =>
     axios({
       method,
       url: `${apiDomain}/books/v3${path}`,
       params: { organization_id: config().orgId, ...params },
+      ...(data !== undefined ? { data } : {}),
       headers: { Authorization: `Zoho-oauthtoken ${token}` },
       responseType,
       timeout: 30000,
