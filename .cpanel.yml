@@ -1,0 +1,5 @@
+---
+deployment:
+  tasks:
+    - export DEPLOYPATH=/home/pwholdin/citadel.pwholdings.lk/
+    - /bin/cp -R * $DEPLOYPATH
