@@ -65,18 +65,18 @@
         <div class="modal-b">
           ${testBanner(cfg)}
           ${cfg.testMode && !cfg.testPhone ? `<div class="banner err">${icon("alert")}<div><b>No test number set</b><p>Add TEST_PHONE to the .env file and restart the portal before sending.</p></div></div>` : ""}
-          <div class="send-grid">
-            <div>
-              <p class="label">Recipients</p>
-              <div class="rlist">${list
-                .map(
-                  (i) => `<div class="r"><div><b style="font-weight:500">${esc(i.name)}</b><br><small>${esc(i.number)} · ${esc(i.phone)}</small></div>
-                  <span class="num">${esc(money(i.amount, i.currency))}</span></div>`
-                )
-                .join("")}</div>
+          <div class="send-grid even">
+            <div class="msg-edit">
+              <div class="prev-h"><label class="label" for="send-tpl">Message template</label>
+                <button class="btn ghost sm" type="button" data-reset hidden>${icon("refresh")}Undo changes</button></div>
+              <textarea class="tpl" id="send-tpl" spellcheck="true" disabled placeholder="Loading…"></textarea>
+              <div class="tpl-meta"><span id="send-tpl-err" class="over"></span><span id="send-tpl-count"></span></div>
+              <div class="vars" id="send-vars"></div>
+              <label class="save-def"><input type="checkbox" id="send-save" disabled> Also save as the default message</label>
+              <p class="muted" style="font-size:13px;margin:4px 0 0">Otherwise changes are used for this send only.</p>
             </div>
             <div>
-              <p class="label">Message preview for ${esc(list[0].name)}</p>
+              <p class="label tall">Preview for ${esc(list[0].name)}</p>
               <div class="wa-prev"><div class="bubble">
                 <div class="doc"><span class="pdf">PDF</span><div><b style="font-size:13px">${esc(list[0].number)}.pdf</b><small>Invoice from Zoho Books</small></div></div>
                 <p class="text" id="send-prev"><span class="sk" style="width:80%"></span></p>
@@ -84,6 +84,13 @@
               </div></div>
             </div>
           </div>
+          <p class="label" style="margin-top:18px">Recipients (${n})</p>
+          <div class="rlist send-rlist">${list
+            .map(
+              (i) => `<div class="r"><div><b style="font-weight:500">${esc(i.name)}</b><br><small>${esc(i.number)} · ${esc(i.phone)}</small></div>
+              <span class="num">${esc(money(i.amount, i.currency))}</span></div>`
+            )
+            .join("")}</div>
         </div>
         <div class="modal-f">
           <span class="note">${icon("clock")} Sent one at a time, ${cfg.delayMin}–${cfg.delayMax} seconds apart, to keep your WhatsApp number safe.</span>
@@ -91,16 +98,86 @@
           <button class="btn wa" data-go data-focus ${cfg.testMode && !cfg.testPhone ? "disabled" : ""}>${icon("wa", "fill")}${resend ? "Resend" : "Send"} ${n} invoice${n === 1 ? "" : "s"}</button>
         </div>`);
 
+      const goBtn = modal.querySelector("[data-go]");
+      const resetBtn = modal.querySelector("[data-reset]");
+      const saveBox = modal.querySelector("#send-save");
+      const ta = modal.querySelector("#send-tpl");
+      const errEl = modal.querySelector("#send-tpl-err");
+      const countEl = modal.querySelector("#send-tpl-count");
+      const prevEl = modal.querySelector("#send-prev");
+      let original = null; // saved template text
+      let maxLength = 1000;
+      let valid = true;
+
       modal.querySelectorAll("[data-x]").forEach((b) => b.addEventListener("click", close));
-      modal.querySelector("[data-go]").addEventListener("click", () => {
+      goBtn.addEventListener("click", () => {
+        if (!valid) return;
+        const text = original != null && ta.value !== original ? ta.value : null;
         onClose = null;
-        resolve(true);
+        resolve({ text, saveDefault: Boolean(text) && saveBox.checked });
       });
 
-      // Exact message text for the first recipient, rendered by the server
-      const { ok, data } = await api("/api/send/preview", { method: "POST", body: { invoiceId: list[0].id } });
-      const el = modal.querySelector("#send-prev");
-      if (el) el.textContent = ok ? data.text : "Couldn’t load the preview. Sync from Zoho and try again.";
+      // Exact message text for the first recipient, rendered by the server.
+      // `text` previews edited (unsaved) text.
+      let seq = 0;
+      async function loadPreview(text) {
+        const my = ++seq;
+        const { ok, data } = await api("/api/send/preview", { method: "POST", body: { invoiceId: list[0].id, text } });
+        if (my !== seq || !modal.contains(prevEl)) return null; // a newer request won, or the window changed
+        if (ok) prevEl.textContent = data.text;
+        return { ok, data };
+      }
+
+      function setValid(ok, msg = "") {
+        valid = ok;
+        errEl.textContent = msg;
+        if (!(cfg.testMode && !cfg.testPhone)) goBtn.disabled = !ok;
+      }
+
+      let timer = null;
+      ta.addEventListener("input", () => {
+        countEl.textContent = `${ta.value.length} / ${maxLength}`;
+        resetBtn.hidden = ta.value === original;
+        if (!ta.value.trim()) return setValid(false, "The message can’t be empty.");
+        if (ta.value.length > maxLength) return setValid(false, `Too long (${ta.value.length} of ${maxLength} characters).`);
+        clearTimeout(timer);
+        timer = setTimeout(async () => {
+          const r = await loadPreview(ta.value);
+          if (r) setValid(r.ok, r.ok ? "" : r.data.error || "Couldn’t check the message");
+        }, 300);
+      });
+
+      resetBtn.addEventListener("click", () => {
+        ta.value = original;
+        ta.dispatchEvent(new Event("input"));
+        ta.focus();
+      });
+
+      modal.querySelector("#send-vars").addEventListener("click", (e) => {
+        const v = e.target.closest("[data-var]");
+        if (!v) return;
+        const ins = `{${v.dataset.var}}`;
+        const { selectionStart: a, selectionEnd: b } = ta;
+        ta.setRangeText(ins, a, b, "end");
+        ta.focus();
+        ta.dispatchEvent(new Event("input"));
+      });
+
+      const first = await loadPreview(null);
+      if (!first) return;
+      if (!first.ok) {
+        prevEl.textContent = "Couldn’t load the preview. Sync from Zoho and try again.";
+        return;
+      }
+      original = first.data.template;
+      maxLength = first.data.maxLength || maxLength;
+      modal.querySelector("#send-vars").innerHTML = Object.entries(first.data.variables || {})
+        .map(([k, desc]) => `<button class="var" type="button" data-var="${esc(k)}" title="${esc(desc)}">{${esc(k)}}</button>`)
+        .join("");
+      ta.value = original;
+      ta.placeholder = "";
+      ta.disabled = saveBox.disabled = false;
+      countEl.textContent = `${ta.value.length} / ${maxLength}`;
     });
   }
 
@@ -160,7 +237,7 @@
     });
     modal.querySelector("[data-retry]")?.addEventListener("click", async (e) => {
       e.target.disabled = true;
-      const res = await api("/api/send", { method: "POST", body: { invoiceIds: failedIds, resend: true } });
+      const res = await api("/api/send", { method: "POST", body: { invoiceIds: failedIds, resend: true, text: cfg?.text || null } });
       if (!res.ok) {
         toast(res.data.error || "Couldn’t retry");
         e.target.disabled = false;
@@ -202,14 +279,19 @@
       toast("A batch is already sending. Showing its progress.");
       return follow(cfg.activeJob, cfg, onDone);
     }
-    const yes = await confirm(list, cfg, { resend });
-    if (!yes) return;
+    const choice = await confirm(list, cfg, { resend });
+    if (!choice) return;
     const btn = modal.querySelector("[data-go]");
     if (btn) {
       btn.disabled = true;
       btn.innerHTML = '<span class="spin"></span>Starting…';
     }
-    const res = await api("/api/send", { method: "POST", body: { invoiceIds: list.map((i) => i.id), resend } });
+    if (choice.saveDefault) {
+      const saved = await api("/api/template", { method: "PUT", body: { text: choice.text } });
+      if (!saved.ok) toast(saved.data.error || "Couldn’t save the default message. Sending with your edit anyway.");
+    }
+    cfg.text = choice.text; // reused if failed ones are retried
+    const res = await api("/api/send", { method: "POST", body: { invoiceIds: list.map((i) => i.id), resend, text: choice.text } });
     if (!res.ok) {
       close();
       toast(res.data.error || "Couldn’t start sending");

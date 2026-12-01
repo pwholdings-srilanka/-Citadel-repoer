@@ -82,8 +82,16 @@ function emit(jobId) {
 }
 
 // ---- Starting a job ----
-async function start({ invoiceIds, resend = false }) {
-  const cfg = config();
+// Message text for one send: `custom` (edited in the confirm window, this send only) or the saved template
+function messageText(custom) {
+  if (custom == null || custom === '') return template.get().text;
+  const error = template.validate(custom);
+  if (error) throw new SendError(error);
+  return String(custom).replace(/\r\n/g, '\n');
+}
+
+async function start({ invoiceIds, resend = false, text = null }) {
+  const cfg = { ...config(), text: messageText(text) };
   if (activeJobId) throw new SendError('Another batch is still sending. Wait for it to finish first.', 409);
   if (cfg.testMode && !cfg.testPhone) {
     throw new SendError('Test mode is on, but TEST_PHONE in .env is empty or not a valid number. Add your own number there, then restart the portal.');
@@ -169,7 +177,7 @@ async function run(jobId, list, cfg) {
         }
 
         // 2. Message
-        let text = template.render(template.get().text, template.valuesFor(fresh, { first_name: cached?.contactFirstName }));
+        let text = template.render(cfg.text, template.valuesFor(fresh, { first_name: cached?.contactFirstName }));
         if (cfg.testMode) {
           text = `🧪 TEST — meant for ${fresh.customer_name} (${cached?.phone || 'no number'})\n\n${text}`;
         }
@@ -235,13 +243,15 @@ function subscribe(jobId, fn) {
 const activeJob = () => activeJobId;
 
 // Message preview for the confirm window (from the last sync, no Zoho call)
-function preview(invoiceId) {
+// `custom` previews edited text without saving it; `template` is the raw text to start editing from.
+function preview(invoiceId, custom = null) {
   const [inv] = invoices.getCached([String(invoiceId)]);
   if (!inv) return null;
   const cfg = config();
-  let text = template.render(template.get().text, template.valuesFor(inv.raw, { first_name: inv.contactFirstName }));
+  const raw = messageText(custom);
+  let text = template.render(raw, template.valuesFor(inv.raw, { first_name: inv.contactFirstName }));
   if (cfg.testMode) text = `🧪 TEST — meant for ${inv.name} (${inv.phone || 'no number'})\n\n${text}`;
-  return { text, fileName: `${inv.number}.pdf`, name: inv.name };
+  return { text, template: raw, fileName: `${inv.number}.pdf`, name: inv.name };
 }
 
 // Delivery receipts from WhatsApp

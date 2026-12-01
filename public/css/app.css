@@ -496,6 +496,16 @@ ol.steps li::before {
 .send-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 18px; }
 @media (max-width: 720px) { .send-grid { grid-template-columns: minmax(0, 1fr); } }
 .label { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 8px; }
+.prev-h { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; }
+.prev-h .label { margin: 0; }
+.prev-h [hidden] { display: none; }
+.send-grid.even { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+@media (max-width: 720px) { .send-grid.even { grid-template-columns: minmax(0, 1fr); } }
+.msg-edit textarea.tpl { min-height: 190px; }
+.prev-h, .label.tall { min-height: 34px; display: flex; align-items: center; }
+.modal-b .rlist.send-rlist { max-height: 28vh; }
+.msg-edit .vars { margin: 8px 0 10px; }
+.save-def { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; }
 textarea.tpl {
   width: 100%; min-height: 170px; padding: 12px; resize: vertical;
   border: 1px solid var(--line-2); border-radius: var(--r-sm);
