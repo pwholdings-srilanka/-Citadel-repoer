@@ -303,7 +303,10 @@ app.get('/api/invoices/:id/pdf', async (req, res) => {
     });
     res.send(pdf);
   } catch (err) {
-    res.status(502).type('text').send(`Couldn’t load the PDF from Zoho Books: ${zoho.describe(err)}`);
+    console.error(`[pdf] Invoice ${req.params.id} failed:`, zoho.describe(err));
+    // Avoid HTTP 502 here so Cloudflare passes the error message through instead of a generic 502 page
+    const status = err.status === 401 || err.status === 403 ? 403 : 500;
+    res.status(status).type('text').send(`Couldn’t load the PDF from Zoho Books: ${zoho.describe(err)}`);
   }
 });
 
