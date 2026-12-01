@@ -79,16 +79,15 @@ test('sender.preview renders custom template text with invoice values', async ()
     await invoices.sync();
     const res = sender.preview('9001', 'Hi {first_name}, invoice {invoice_no} is {amount}.');
     assert.equal(res.text, 'Hi 02/06, invoice 1012 is LKR 76,500.00.');
-    assert.equal(res.values.invoice_no, '1012');
-    assert.equal(res.values.first_name, '02/06');
-    assert.ok(res.variables.invoice_no);
-    assert.equal(typeof res.templateText, 'string');
+    assert.equal(res.template, 'Hi {first_name}, invoice {invoice_no} is {amount}.');
+    assert.equal(res.fileName, '1012.pdf');
+    assert.equal(res.name, '02/06 - MT');
   } finally {
     zoho.request = originalRequest;
   }
 });
 
-test('sender.start rejects invalid custom templateText before queuing a job', async () => {
+test('sender.start rejects invalid custom text before queuing a job', async () => {
   const origSock = whatsapp.getSocket;
   const origStatus = zoho.status;
   whatsapp.getSocket = () => ({});
@@ -96,11 +95,11 @@ test('sender.start rejects invalid custom templateText before queuing a job', as
 
   try {
     await assert.rejects(
-      () => sender.start({ invoiceIds: ['9001'], templateText: 'Hello {bad_var}' }),
+      () => sender.start({ invoiceIds: ['9001'], text: 'Hello {bad_var}' }),
       (err) => err instanceof sender.SendError && err.status === 400 && /Unknown field: \{bad_var\}/.test(err.message)
     );
     await assert.rejects(
-      () => sender.start({ invoiceIds: ['9001'], templateText: '   ' }),
+      () => sender.start({ invoiceIds: ['9001'], text: '   ' }),
       (err) => err instanceof sender.SendError && err.status === 400
     );
   } finally {

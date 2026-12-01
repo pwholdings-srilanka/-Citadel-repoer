@@ -82,21 +82,22 @@ function emit(jobId) {
 }
 
 // ---- Starting a job ----
-async function start({ invoiceIds, resend = false, templateText } = {}) {
-  const cfg = config();
+// Message text for one send: `custom` (edited in the confirm window, this send only) or the saved template
+function messageText(custom) {
+  if (custom == null || custom === '') return template.get().text;
+  const error = template.validate(custom);
+  if (error) throw new SendError(error);
+  return String(custom).replace(/\r\n/g, '\n');
+}
+
+async function start({ invoiceIds, resend = false, text = null }) {
+  const cfg = { ...config(), text: messageText(text) };
   if (activeJobId) throw new SendError('Another batch is still sending. Wait for it to finish first.', 409);
   if (cfg.testMode && !cfg.testPhone) {
     throw new SendError('Test mode is on, but TEST_PHONE in .env is empty or not a valid number. Add your own number there, then restart the portal.');
   }
   if (!whatsapp.getSocket()) throw new SendError('WhatsApp is not connected. Link it in Settings first.', 409);
   if (zoho.status().state !== 'connected') throw new SendError('Zoho Books is not connected.', 409);
-
-  let customTemplate = null;
-  if (templateText !== undefined && templateText !== null) {
-    const err = template.validate(templateText);
-    if (err) throw new SendError(err, 400);
-    customTemplate = templateText.replace(/\r\n/g, '\n');
-  }
 
   const ids = [...new Set((invoiceIds || []).map(String).filter((id) => /^\d+$/.test(id)))];
   if (!ids.length) throw new SendError('No invoices selected.');
@@ -137,12 +138,12 @@ async function start({ invoiceIds, resend = false, templateText } = {}) {
 
   jobs.set(jobId, { emitter: new EventEmitter().setMaxListeners(20), stop: false, running: true });
   activeJobId = jobId;
-  run(jobId, sendable, cfg, customTemplate).catch((err) => console.error('[send] Job crashed:', err));
+  run(jobId, sendable, cfg).catch((err) => console.error('[send] Job crashed:', err));
   return { jobId, skipped: { noPhone: noPhone.length, notFound: ids.length - found.length, alreadySent: found.length - list.length } };
 }
 
 // ---- The worker ----
-async function run(jobId, list, cfg, customTemplate = null) {
+async function run(jobId, list, cfg) {
   const rt = jobs.get(jobId);
   const rows = history.getJob(jobId).sends;
   const byInvoice = new Map(list.map((i) => [i.id, i]));
@@ -176,8 +177,7 @@ async function run(jobId, list, cfg, customTemplate = null) {
         }
 
         // 2. Message
-        const tplText = customTemplate ?? template.get().text;
-        let text = template.render(tplText, template.valuesFor(fresh, { first_name: cached?.contactFirstName }));
+        let text = template.render(cfg.text, template.valuesFor(fresh, { first_name: cached?.contactFirstName }));
         if (cfg.testMode) {
           text = `🧪 TEST — meant for ${fresh.customer_name} (${cached?.phone || 'no number'})\n\n${text}`;
         }
@@ -243,26 +243,15 @@ function subscribe(jobId, fn) {
 const activeJob = () => activeJobId;
 
 // Message preview for the confirm window (from the last sync, no Zoho call)
-function preview(invoiceId, customText) {
+// `custom` previews edited text without saving it; `template` is the raw text to start editing from.
+function preview(invoiceId, custom = null) {
   const [inv] = invoices.getCached([String(invoiceId)]);
   if (!inv) return null;
   const cfg = config();
-  const tpl = template.get();
-  const tplText = typeof customText === 'string' ? customText : tpl.text;
-  const values = template.valuesFor(inv.raw, { first_name: inv.contactFirstName });
-  const testPrefix = cfg.testMode ? `🧪 TEST — meant for ${inv.name} (${inv.phone || 'no number'})\n\n` : '';
-  const text = testPrefix + template.render(tplText, values);
-  return {
-    text,
-    fileName: `${inv.number}.pdf`,
-    name: inv.name,
-    values,
-    testPrefix,
-    templateText: tpl.text,
-    defaultText: template.DEFAULT_TEXT,
-    variables: template.VARIABLES,
-    maxLength: template.MAX_LENGTH,
-  };
+  const raw = messageText(custom);
+  let text = template.render(raw, template.valuesFor(inv.raw, { first_name: inv.contactFirstName }));
+  if (cfg.testMode) text = `🧪 TEST — meant for ${inv.name} (${inv.phone || 'no number'})\n\n${text}`;
+  return { text, template: raw, fileName: `${inv.number}.pdf`, name: inv.name };
 }
 
 // Delivery receipts from WhatsApp

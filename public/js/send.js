@@ -2,7 +2,7 @@
 // Exposed as window.Sender.
 
 (() => {
-  const { icon, esc, money, toast, api, busy } = window.UI;
+  const { icon, esc, money, toast, api } = window.UI;
 
   let scrim = null;
   let modal = null;
@@ -54,7 +54,7 @@
       const total = list.reduce((s, i) => s + (i.amount || 0), 0);
       const currency = list[0]?.currency || "LKR";
       const n = list.length;
-      onClose = () => resolve(null);
+      onClose = () => resolve(false);
 
       open(`
         <div class="modal-h">
@@ -65,31 +65,18 @@
         <div class="modal-b">
           ${testBanner(cfg)}
           ${cfg.testMode && !cfg.testPhone ? `<div class="banner err">${icon("alert")}<div><b>No test number set</b><p>Add TEST_PHONE to the .env file and restart the portal before sending.</p></div></div>` : ""}
-          <div class="send-grid">
-            <div>
-              <p class="label">Recipients</p>
-              <div class="rlist">${list
-                .map(
-                  (i) => `<div class="r"><div><b style="font-weight:500">${esc(i.name)}</b><br><small>${esc(i.number)} · ${esc(i.phone)}</small></div>
-                  <span class="num">${esc(money(i.amount, i.currency))}</span></div>`
-                )
-                .join("")}</div>
+          <div class="send-grid even">
+            <div class="msg-edit">
+              <div class="prev-h"><label class="label" for="send-tpl">Message template</label>
+                <button class="btn ghost sm" type="button" data-reset hidden>${icon("refresh")}Undo changes</button></div>
+              <textarea class="tpl" id="send-tpl" spellcheck="true" disabled placeholder="Loading…"></textarea>
+              <div class="tpl-meta"><span id="send-tpl-err" class="over"></span><span id="send-tpl-count"></span></div>
+              <div class="vars" id="send-vars"></div>
+              <label class="save-def"><input type="checkbox" id="send-save" disabled> Also save as the default message</label>
+              <p class="muted" style="font-size:13px;margin:4px 0 0">Otherwise changes are used for this send only.</p>
             </div>
             <div>
-              <div class="send-prev-h">
-                <p class="label">Message preview for ${esc(list[0].name)}</p>
-                <button class="btn ghost sm" type="button" id="send-edit-btn" disabled>Edit template</button>
-              </div>
-              <div class="send-tpl-box" id="send-tpl-box" hidden>
-                <textarea class="tpl send-tpl" id="send-tpl" spellcheck="true" aria-label="Message template"></textarea>
-                <div class="tpl-meta"><span id="send-tpl-status"></span><span id="send-tpl-count"></span></div>
-                <div class="vars" id="send-tpl-vars"></div>
-                <div class="send-tpl-acts">
-                  <button class="btn primary sm" type="button" id="send-tpl-save" disabled>Save as default</button>
-                  <button class="btn ghost sm" type="button" id="send-tpl-reset">Use default</button>
-                  <button class="btn ghost sm" type="button" id="send-tpl-revert" disabled>Revert</button>
-                </div>
-              </div>
+              <p class="label tall">Preview for ${esc(list[0].name)}</p>
               <div class="wa-prev"><div class="bubble">
                 <div class="doc"><span class="pdf">PDF</span><div><b style="font-size:13px">${esc(list[0].number)}.pdf</b><small>Invoice from Zoho Books</small></div></div>
                 <p class="text" id="send-prev"><span class="sk" style="width:80%"></span></p>
@@ -97,6 +84,13 @@
               </div></div>
             </div>
           </div>
+          <p class="label" style="margin-top:18px">Recipients (${n})</p>
+          <div class="rlist send-rlist">${list
+            .map(
+              (i) => `<div class="r"><div><b style="font-weight:500">${esc(i.name)}</b><br><small>${esc(i.number)} · ${esc(i.phone)}</small></div>
+              <span class="num">${esc(money(i.amount, i.currency))}</span></div>`
+            )
+            .join("")}</div>
         </div>
         <div class="modal-f">
           <span class="note">${icon("clock")} Sent one at a time, ${cfg.delayMin}–${cfg.delayMax} seconds apart, to keep your WhatsApp number safe.</span>
@@ -105,154 +99,85 @@
         </div>`);
 
       const goBtn = modal.querySelector("[data-go]");
-      const editBtn = modal.querySelector("#send-edit-btn");
-      const tplBox = modal.querySelector("#send-tpl-box");
+      const resetBtn = modal.querySelector("[data-reset]");
+      const saveBox = modal.querySelector("#send-save");
       const ta = modal.querySelector("#send-tpl");
-      const varsBox = modal.querySelector("#send-tpl-vars");
-      const statusEl = modal.querySelector("#send-tpl-status");
+      const errEl = modal.querySelector("#send-tpl-err");
       const countEl = modal.querySelector("#send-tpl-count");
-      const saveBtn = modal.querySelector("#send-tpl-save");
-      const resetBtn = modal.querySelector("#send-tpl-reset");
-      const revertBtn = modal.querySelector("#send-tpl-revert");
       const prevEl = modal.querySelector("#send-prev");
-
-      let tplMeta = null; // { saved, defaultText, variables, maxLength, values, testPrefix }
-
-      function renderLivePreview() {
-        if (!tplMeta || !prevEl) return;
-        const text = ta.value;
-        const { variables, maxLength, values, testPrefix, saved } = tplMeta;
-        const unknown = [...new Set([...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).filter((v) => !(v in variables)))];
-        const tooLong = text.length > maxLength;
-        const empty = !text.trim();
-        const dirty = text !== saved;
-
-        let problem = "";
-        if (empty) problem = "The message can’t be empty.";
-        else if (tooLong) problem = `The message is too long (${text.length} of ${maxLength}).`;
-        else if (unknown.length) problem = `Unknown field${unknown.length > 1 ? "s" : ""}: ${unknown.map((v) => `{${v}}`).join(", ")}`;
-
-        statusEl.textContent = problem || (dirty ? "Edited for this send" : "Using saved template");
-        statusEl.className = problem ? "over" : "";
-        countEl.textContent = `${text.length} / ${maxLength}`;
-        countEl.className = tooLong ? "over" : "";
-        saveBtn.disabled = !dirty || Boolean(problem);
-        revertBtn.disabled = !dirty;
-        goBtn.disabled = Boolean(problem) || Boolean(cfg.testMode && !cfg.testPhone);
-
-        prevEl.textContent = "";
-        if (testPrefix) prevEl.append(testPrefix);
-        let last = 0;
-        for (const m of text.matchAll(/\{(\w+)\}/g)) {
-          prevEl.append(text.slice(last, m.index));
-          const key = m[1];
-          if (values && key in values && values[key] !== "") {
-            prevEl.append(values[key]);
-          } else {
-            const span = document.createElement("span");
-            span.className = "ph";
-            span.textContent = `{${key}}`;
-            prevEl.append(span);
-          }
-          last = m.index + m[0].length;
-        }
-        prevEl.append(text.slice(last));
-      }
+      let original = null; // saved template text
+      let maxLength = 1000;
+      let valid = true;
 
       modal.querySelectorAll("[data-x]").forEach((b) => b.addEventListener("click", close));
       goBtn.addEventListener("click", () => {
+        if (!valid) return;
+        const text = original != null && ta.value !== original ? ta.value : null;
         onClose = null;
-        resolve({ confirmed: true, templateText: tplMeta ? ta.value : undefined });
+        resolve({ text, saveDefault: Boolean(text) && saveBox.checked });
       });
 
-      editBtn.addEventListener("click", () => {
-        const opening = tplBox.hidden;
-        tplBox.hidden = !opening;
-        editBtn.textContent = opening ? "Hide editor" : "Edit template";
-        if (opening) ta.focus();
-      });
+      // Exact message text for the first recipient, rendered by the server.
+      // `text` previews edited (unsaved) text.
+      let seq = 0;
+      async function loadPreview(text) {
+        const my = ++seq;
+        const { ok, data } = await api("/api/send/preview", { method: "POST", body: { invoiceId: list[0].id, text } });
+        if (my !== seq || !modal.contains(prevEl)) return null; // a newer request won, or the window changed
+        if (ok) prevEl.textContent = data.text;
+        return { ok, data };
+      }
 
-      ta.addEventListener("input", renderLivePreview);
+      function setValid(ok, msg = "") {
+        valid = ok;
+        errEl.textContent = msg;
+        if (!(cfg.testMode && !cfg.testPhone)) goBtn.disabled = !ok;
+      }
 
-      varsBox.addEventListener("click", (e) => {
-        const v = e.target.closest("[data-var]");
-        if (!v) return;
-        ta.focus();
-        ta.setRangeText(`{${v.dataset.var}}`, ta.selectionStart, ta.selectionEnd, "end");
-        renderLivePreview();
+      let timer = null;
+      ta.addEventListener("input", () => {
+        countEl.textContent = `${ta.value.length} / ${maxLength}`;
+        resetBtn.hidden = ta.value === original;
+        if (!ta.value.trim()) return setValid(false, "The message can’t be empty.");
+        if (ta.value.length > maxLength) return setValid(false, `Too long (${ta.value.length} of ${maxLength} characters).`);
+        clearTimeout(timer);
+        timer = setTimeout(async () => {
+          const r = await loadPreview(ta.value);
+          if (r) setValid(r.ok, r.ok ? "" : r.data.error || "Couldn’t check the message");
+        }, 300);
       });
 
       resetBtn.addEventListener("click", () => {
-        if (!tplMeta) return;
-        ta.value = tplMeta.defaultText;
+        ta.value = original;
+        ta.dispatchEvent(new Event("input"));
         ta.focus();
-        renderLivePreview();
       });
 
-      revertBtn.addEventListener("click", () => {
-        if (!tplMeta) return;
-        ta.value = tplMeta.saved;
+      modal.querySelector("#send-vars").addEventListener("click", (e) => {
+        const v = e.target.closest("[data-var]");
+        if (!v) return;
+        const ins = `{${v.dataset.var}}`;
+        const { selectionStart: a, selectionEnd: b } = ta;
+        ta.setRangeText(ins, a, b, "end");
         ta.focus();
-        renderLivePreview();
+        ta.dispatchEvent(new Event("input"));
       });
 
-      saveBtn.addEventListener("click", async () => {
-        if (!tplMeta) return;
-        const text = ta.value;
-        const { ok, data } = await busy(saveBtn, "Saving…", () => api("/api/template", { method: "PUT", body: { text } }));
-        if (!ok) {
-          toast(data.error || "Couldn’t save the template");
-          return renderLivePreview();
-        }
-        tplMeta.saved = data.text;
-        renderLivePreview();
-        toast("Template saved as default");
-      });
-
-      // Exact message text + placeholder values for the first recipient
-      const { ok, data } = await api("/api/send/preview", { method: "POST", body: { invoiceId: list[0].id } });
-      if (ok) {
-        tplMeta = {
-          saved: data.templateText,
-          defaultText: data.defaultText,
-          variables: data.variables,
-          maxLength: data.maxLength,
-          values: data.values,
-          testPrefix: data.testPrefix || "",
-        };
-      } else {
-        const tplRes = await api("/api/template").catch(() => ({ ok: false }));
-        if (tplRes.ok) {
-          const r = list[0];
-          const fullName = r.name || "";
-          tplMeta = {
-            saved: tplRes.data.text,
-            defaultText: tplRes.data.defaultText,
-            variables: tplRes.data.variables,
-            maxLength: tplRes.data.maxLength,
-            values: {
-              first_name: fullName.split(/\s+/)[0] || "",
-              resident_name: fullName,
-              invoice_no: r.number || "",
-              amount: r.amount != null ? `${r.currency || ""} ${Number(r.amount).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`.trim() : "",
-            },
-            testPrefix: cfg.testMode ? `🧪 TEST — meant for ${fullName} (${r.phone || "no number"})\n\n` : "",
-          };
-        }
-      }
-
-      if (!tplMeta) {
-        if (prevEl.isConnected) prevEl.textContent = "Couldn’t load the preview. Sync from Zoho and try again.";
+      const first = await loadPreview(null);
+      if (!first) return;
+      if (!first.ok) {
+        prevEl.textContent = "Couldn’t load the preview. Sync from Zoho and try again.";
         return;
       }
-
-      ta.maxLength = tplMeta.maxLength + 200;
-      ta.value = tplMeta.saved;
-      varsBox.innerHTML = Object.entries(tplMeta.variables)
+      original = first.data.template;
+      maxLength = first.data.maxLength || maxLength;
+      modal.querySelector("#send-vars").innerHTML = Object.entries(first.data.variables || {})
         .map(([k, desc]) => `<button class="var" type="button" data-var="${esc(k)}" title="${esc(desc)}">{${esc(k)}}</button>`)
         .join("");
-      editBtn.disabled = false;
-      renderLivePreview();
+      ta.value = original;
+      ta.placeholder = "";
+      ta.disabled = saveBox.disabled = false;
+      countEl.textContent = `${ta.value.length} / ${maxLength}`;
     });
   }
 
@@ -266,7 +191,7 @@
     failed: `<span style="color:var(--err)">${icon("x")}Failed</span>`,
   };
 
-  function drawProgress(s, cfg, templateText) {
+  function drawProgress(s, cfg) {
     const fin = !s.running;
     locked = !fin;
     const current = Math.min(s.done + 1, s.total);
@@ -312,18 +237,18 @@
     });
     modal.querySelector("[data-retry]")?.addEventListener("click", async (e) => {
       e.target.disabled = true;
-      const res = await api("/api/send", { method: "POST", body: { invoiceIds: failedIds, resend: true, templateText } });
+      const res = await api("/api/send", { method: "POST", body: { invoiceIds: failedIds, resend: true, text: cfg?.text || null } });
       if (!res.ok) {
         toast(res.data.error || "Couldn’t retry");
         e.target.disabled = false;
         return;
       }
-      follow(res.data.jobId, cfg, onClose, templateText);
+      follow(res.data.jobId, cfg, onClose);
     });
   }
 
   // Watch a running (or finished) batch live. `after` runs when the window is closed.
-  function follow(jobId, cfg, after, templateText) {
+  function follow(jobId, cfg, after) {
     ensureModal();
     onClose = after || null;
     open(`<div class="modal-b" style="padding:30px;text-align:center"><span class="spin"></span> Starting…</div>`);
@@ -331,7 +256,7 @@
     const es = new EventSource(`/api/send/${jobId}/events`);
     es.onmessage = (e) => {
       const s = JSON.parse(e.data);
-      drawProgress(s, cfg, templateText);
+      drawProgress(s, cfg);
       if (!s.running) {
         es.close();
         toast(s.failed ? `${s.ok} sent, ${s.failed} failed` : `${s.ok} invoice${s.ok === 1 ? "" : "s"} sent`);
@@ -341,7 +266,7 @@
       // Server restarted or connection lost: show the last saved state
       es.close();
       const { ok, data } = await api(`/api/send/${jobId}`);
-      if (ok) drawProgress({ ...data, running: false }, cfg, templateText);
+      if (ok) drawProgress({ ...data, running: false }, cfg);
       else close();
     };
   }
@@ -355,22 +280,24 @@
       return follow(cfg.activeJob, cfg, onDone);
     }
     const choice = await confirm(list, cfg, { resend });
-    if (!choice?.confirmed) return;
+    if (!choice) return;
     const btn = modal.querySelector("[data-go]");
     if (btn) {
       btn.disabled = true;
       btn.innerHTML = '<span class="spin"></span>Starting…';
     }
-    const res = await api("/api/send", {
-      method: "POST",
-      body: { invoiceIds: list.map((i) => i.id), resend, templateText: choice.templateText },
-    });
+    if (choice.saveDefault) {
+      const saved = await api("/api/template", { method: "PUT", body: { text: choice.text } });
+      if (!saved.ok) toast(saved.data.error || "Couldn’t save the default message. Sending with your edit anyway.");
+    }
+    cfg.text = choice.text; // reused if failed ones are retried
+    const res = await api("/api/send", { method: "POST", body: { invoiceIds: list.map((i) => i.id), resend, text: choice.text } });
     if (!res.ok) {
       close();
       toast(res.data.error || "Couldn’t start sending");
       return;
     }
-    follow(res.data.jobId, cfg, onDone, choice.templateText);
+    follow(res.data.jobId, cfg, onDone);
   }
 
   // If a batch is running (e.g. the page was reloaded), reopen its progress window
