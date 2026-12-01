@@ -41,7 +41,7 @@ test.after(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
-test('selects water-bill template for WB invoices and test_1.2 for maintenance invoices', () => {
+test('selects water-bill template for WB invoices and test_1.1 for maintenance invoices', () => {
   assert.equal(invoices.isWaterInvoice('WB0781'), true);
   assert.equal(invoices.isWaterInvoice(' wb0839 '), true);
   assert.equal(invoices.isWaterInvoice('INV-1001'), false);
@@ -49,8 +49,8 @@ test('selects water-bill template for WB invoices and test_1.2 for maintenance i
 
   assert.equal(invoices.templateForInvoice('WB0781'), 'test dulaksha template');
   assert.equal(invoices.templateForInvoice('wb0839'), 'test dulaksha template');
-  assert.equal(invoices.templateForInvoice('INV-1001'), 'test_1.2');
-  assert.equal(invoices.templateForInvoice('MN0045'), 'test_1.2');
+  assert.equal(invoices.templateForInvoice('INV-1001'), 'test_1.1');
+  assert.equal(invoices.templateForInvoice('MN0045'), 'test_1.1');
 });
 
 test('zoho authUrl requests ZohoBooks.invoices.UPDATE scope for template assignment', () => {
@@ -110,7 +110,7 @@ test('fetchPdf updates water invoice template to test dulaksha template when mis
   }
 });
 
-test('fetchPdf uses test_1.2 for maintenance invoice by ID and skips PUT when already assigned', async () => {
+test('fetchPdf uses test_1.1 for maintenance invoice by ID and skips PUT when already assigned', async () => {
   invoices.clearTemplateCache();
   const calls = [];
   const originalRequest = zoho.request;
@@ -122,7 +122,7 @@ test('fetchPdf uses test_1.2 for maintenance invoice by ID and skips PUT when al
         invoice: {
           invoice_id: '777',
           invoice_number: 'INV-0042',
-          template_id: '1001',
+          template_id: '1004',
         },
       };
     }
@@ -131,6 +131,7 @@ test('fetchPdf uses test_1.2 for maintenance invoice by ID and skips PUT when al
         templates: [
           { template_id: '1001', template_name: 'test_1.2', is_default: true },
           { template_id: '1003', template_name: 'test dulaksha template' },
+          { template_id: '1004', template_name: 'test_1.1' },
         ],
       };
     }
@@ -151,7 +152,76 @@ test('fetchPdf uses test_1.2 for maintenance invoice by ID and skips PUT when al
         'GET /invoices/777',
       ]
     );
-    assert.deepEqual(calls[2].opts.params, { accept: 'pdf', template_id: '1001' });
+    assert.deepEqual(calls[2].opts.params, { accept: 'pdf', template_id: '1004' });
+  } finally {
+    zoho.request = originalRequest;
+  }
+});
+
+test('fetchPdf switches maintenance invoice away from default test_1.2 to test_1.1', async () => {
+  invoices.clearTemplateCache();
+  const calls = [];
+  const originalRequest = zoho.request;
+
+  zoho.request = async (method, reqPath, opts = {}) => {
+    calls.push({ method, reqPath, opts });
+    if (method === 'GET' && reqPath === '/invoices/templates') {
+      return {
+        templates: [
+          { template_id: '1001', template_name: 'test_1.2', is_default: true },
+          { template_id: '1003', template_name: 'test dulaksha template' },
+          { template_id: '1004', template_name: 'test_1.1' },
+        ],
+      };
+    }
+    if (method === 'PUT' && reqPath === '/invoices/888/templates/1004') {
+      return { code: 0, message: 'success' };
+    }
+    if (method === 'GET' && reqPath === '/invoices/888' && opts.params?.accept === 'pdf') {
+      return Uint8Array.from([37, 80, 68, 70]);
+    }
+    throw new Error(`Unexpected call: ${method} ${reqPath}`);
+  };
+
+  try {
+    const res = await invoices.fetchPdf(
+      { invoice_id: '888', invoice_number: 'MN0100', template_id: '1001' },
+      { withMeta: true }
+    );
+    assert.equal(res.pdf.toString('utf8'), '%PDF');
+    assert.equal(res.templateName, 'test_1.1');
+    assert.equal(res.templateId, '1004');
+    assert.deepEqual(
+      calls.map((c) => `${c.method} ${c.reqPath}`),
+      [
+        'GET /invoices/templates',
+        'PUT /invoices/888/templates/1004',
+        'GET /invoices/888',
+      ]
+    );
+    assert.deepEqual(calls[2].opts.params, { accept: 'pdf', template_id: '1004' });
+  } finally {
+    zoho.request = originalRequest;
+  }
+});
+
+test('resolveTemplateId matches test 1.1 with space or underscore', async () => {
+  invoices.clearTemplateCache();
+  const originalRequest = zoho.request;
+  zoho.request = async (method, reqPath) => {
+    if (method === 'GET' && reqPath === '/invoices/templates') {
+      return {
+        templates: [
+          { template_id: '1001', template_name: 'test_1.2', is_default: true },
+          { template_id: '1004', template_name: 'test_1.1' },
+        ],
+      };
+    }
+    throw new Error(`Unexpected call: ${method} ${reqPath}`);
+  };
+  try {
+    assert.equal(await invoices.resolveTemplateId('test 1.1'), '1004');
+    assert.equal(await invoices.resolveTemplateId('test_1.1'), '1004');
   } finally {
     zoho.request = originalRequest;
   }

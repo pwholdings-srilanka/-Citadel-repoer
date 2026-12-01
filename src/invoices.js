@@ -9,7 +9,7 @@ const history = require('./history');
 const CACHE_MS = 10 * 60 * 1000;
 const COUNTRY_CODE = String(process.env.DEFAULT_COUNTRY_CODE || '94').replace(/\D/g, '');
 const WATER_TEMPLATE = (process.env.ZOHO_WATER_TEMPLATE || 'test dulaksha template').trim();
-const MAINTENANCE_TEMPLATE = (process.env.ZOHO_MAINTENANCE_TEMPLATE || 'test_1.2').trim();
+const MAINTENANCE_TEMPLATE = (process.env.ZOHO_MAINTENANCE_TEMPLATE || 'test_1.1').trim();
 
 let cache = null; // { syncedAt, invoices: [...], currency }
 let syncing = null;
@@ -181,10 +181,15 @@ async function listTemplates(refresh = false) {
 function matchTemplate(templates, target) {
   const needle = String(target || '').trim().toLowerCase();
   if (!needle) return null;
-  return templates.find(
+  const exact = templates.find(
     (t) => String(t.template_id || '').trim().toLowerCase() === needle
       || String(t.template_name || '').trim().toLowerCase() === needle
-  ) || null;
+  );
+  if (exact) return exact;
+  // Fall back to space/underscore-insensitive name matching (e.g. "test 1.1" -> "test_1.1")
+  const normalizeName = (s) => String(s || '').trim().toLowerCase().replace(/[\s_]+/g, ' ');
+  const normNeedle = normalizeName(target);
+  return templates.find((t) => normalizeName(t.template_name) === normNeedle) || null;
 }
 
 /** Resolves a Zoho invoice PDF template name or ID to its numeric template_id. */
