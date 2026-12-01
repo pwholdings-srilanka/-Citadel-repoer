@@ -8,7 +8,7 @@ const history = require('./history');
 
 const CACHE_MS = 10 * 60 * 1000;
 const COUNTRY_CODE = String(process.env.DEFAULT_COUNTRY_CODE || '94').replace(/\D/g, '');
-const WATER_TEMPLATE = (process.env.ZOHO_WATER_TEMPLATE || 'test dulaksha template').trim();
+const WATER_TEMPLATE = (process.env.ZOHO_WATER_TEMPLATE || 'debit note water1.1').trim();
 const MAINTENANCE_TEMPLATE = (process.env.ZOHO_MAINTENANCE_TEMPLATE || 'test_1.1').trim();
 
 let cache = null; // { syncedAt, invoices: [...], currency }

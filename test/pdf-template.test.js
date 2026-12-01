@@ -47,8 +47,8 @@ test('selects water-bill template for WB invoices and test_1.1 for maintenance i
   assert.equal(invoices.isWaterInvoice('INV-1001'), false);
   assert.equal(invoices.isWaterInvoice('MN0045'), false);
 
-  assert.equal(invoices.templateForInvoice('WB0781'), 'test dulaksha template');
-  assert.equal(invoices.templateForInvoice('wb0839'), 'test dulaksha template');
+  assert.equal(invoices.templateForInvoice('WB0781'), 'debit note water1.1');
+  assert.equal(invoices.templateForInvoice('wb0839'), 'debit note water1.1');
   assert.equal(invoices.templateForInvoice('INV-1001'), 'test_1.1');
   assert.equal(invoices.templateForInvoice('MN0045'), 'test_1.1');
 });
@@ -62,7 +62,7 @@ test('zoho authUrl requests ZohoBooks.invoices.UPDATE scope for template assignm
   assert.ok(scopes.includes('ZohoBooks.settings.READ'));
 });
 
-test('fetchPdf updates water invoice template to test dulaksha template when mismatched', async () => {
+test('fetchPdf updates water invoice template to debit note water1.1 when mismatched', async () => {
   invoices.clearTemplateCache();
   const calls = [];
   const originalRequest = zoho.request;
@@ -78,7 +78,7 @@ test('fetchPdf updates water invoice template to test dulaksha template when mis
         ],
       };
     }
-    if (method === 'PUT' && reqPath === '/invoices/555/templates/1003') {
+    if (method === 'PUT' && reqPath === '/invoices/555/templates/1002') {
       return { code: 0, message: 'success' };
     }
     if (method === 'GET' && reqPath === '/invoices/555' && opts.params?.accept === 'pdf') {
@@ -100,11 +100,11 @@ test('fetchPdf updates water invoice template to test dulaksha template when mis
       calls.map((c) => `${c.method} ${c.reqPath}`),
       [
         'GET /invoices/templates',
-        'PUT /invoices/555/templates/1003',
+        'PUT /invoices/555/templates/1002',
         'GET /invoices/555',
       ]
     );
-    assert.deepEqual(calls[2].opts.params, { accept: 'pdf', template_id: '1003' });
+    assert.deepEqual(calls[2].opts.params, { accept: 'pdf', template_id: '1002' });
   } finally {
     zoho.request = originalRequest;
   }
@@ -234,7 +234,7 @@ test('fetchPdf gives actionable reconnect error when Zoho lacks update permissio
   zoho.request = async (method, reqPath) => {
     if (method === 'GET' && reqPath === '/invoices/templates') {
       return {
-        templates: [{ template_id: '1003', template_name: 'test dulaksha template' }],
+        templates: [{ template_id: '1002', template_name: 'debit note water1.1' }],
       };
     }
     if (method === 'PUT') {
@@ -269,7 +269,7 @@ test('fetchPdf throws clear error when configured template does not exist in Zoh
   try {
     await assert.rejects(
       () => invoices.fetchPdf({ invoice_id: '555', invoice_number: 'WB0781', template_id: '1001' }),
-      /PDF template "test dulaksha template" was not found/
+      /PDF template "debit note water1.1" was not found/
     );
   } finally {
     zoho.request = originalRequest;
@@ -287,11 +287,12 @@ test('fetchPdf falls back to PUT /invoices/{id} when PUT /templates/{templateId}
       return {
         templates: [
           { template_id: '1001', template_name: 'test_1.2', is_default: true },
+          { template_id: '1002', template_name: 'debit note water1.1' },
           { template_id: '1003', template_name: 'test dulaksha template' },
         ],
       };
     }
-    if (method === 'PUT' && reqPath === '/invoices/555/templates/1003') {
+    if (method === 'PUT' && reqPath === '/invoices/555/templates/1002') {
       throw new zoho.ZohoError('Invalid URL', { status: 404 });
     }
     if (method === 'PUT' && reqPath === '/invoices/555') {
@@ -306,9 +307,9 @@ test('fetchPdf falls back to PUT /invoices/{id} when PUT /templates/{templateId}
   try {
     const res = await invoices.fetchPdf({ invoice_id: '555', invoice_number: 'WB0520', template_id: '1001' }, { withMeta: true });
     assert.equal(res.pdf.toString('utf8'), '%PDF');
-    assert.equal(res.templateName, 'test dulaksha template');
-    assert.equal(res.templateId, '1003');
-    assert.deepEqual(calls[2].opts.data, { template_id: '1003' });
+    assert.equal(res.templateName, 'debit note water1.1');
+    assert.equal(res.templateId, '1002');
+    assert.deepEqual(calls[2].opts.data, { template_id: '1002' });
   } finally {
     zoho.request = originalRequest;
   }
