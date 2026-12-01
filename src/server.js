@@ -349,14 +349,19 @@ app.get('/api/send/config', (req, res) => {
 });
 
 app.post('/api/send/preview', (req, res) => {
-  const p = sender.preview(req.body?.invoiceId);
-  if (!p) return res.status(404).json({ error: 'Invoice not found. Sync from Zoho and try again.' });
-  res.json(p);
+  try {
+    const p = sender.preview(req.body?.invoiceId, req.body?.text);
+    if (!p) return res.status(404).json({ error: 'Invoice not found. Sync from Zoho and try again.' });
+    res.json({ ...p, variables: template.VARIABLES, maxLength: template.MAX_LENGTH });
+  } catch (err) {
+    if (err instanceof sender.SendError) return res.status(err.status).json({ error: err.message });
+    throw err;
+  }
 });
 
 app.post('/api/send', async (req, res) => {
   try {
-    const result = await sender.start({ invoiceIds: req.body?.invoiceIds, resend: Boolean(req.body?.resend) });
+    const result = await sender.start({ invoiceIds: req.body?.invoiceIds, resend: Boolean(req.body?.resend), text: req.body?.text });
     res.json({ ...result, job: sender.snapshot(result.jobId) });
   } catch (err) {
     if (err instanceof sender.SendError) return res.status(err.status).json({ error: err.message });
