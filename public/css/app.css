@@ -545,6 +545,14 @@ textarea.tpl {
 .testmode { display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; border-radius: var(--r-sm); background: #eef3fb; border: 1px solid #c9d7ee; color: #23446e; font-size: 14px; margin-bottom: 14px; }
 .testmode .ico { margin-top: 2px; }
 .modal-b .rlist { max-height: 46vh; overflow: auto; }
+.send-prev-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.send-prev-h .label { margin: 0; }
+.send-grid .wa-prev { min-height: 0; }
+.send-tpl-box { margin-bottom: 12px; }
+.send-tpl-box[hidden] { display: none; }
+textarea.tpl.send-tpl { min-height: 118px; font-size: 14.5px; }
+.send-tpl-box .vars { margin: 8px 0 10px; }
+.send-tpl-acts { display: flex; gap: 8px; flex-wrap: wrap; }
 
 /* ---------- Toast ---------- */
 .toast {
