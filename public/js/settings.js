@@ -113,6 +113,7 @@
           <p class="muted" style="font-size:13px;margin:12px 0 0" id="qr-note">${
             s.phase === "qr" ? 'The code refreshes in <b id="qr-t">0:00</b>. Keep this page open.' : ""
           }</p>
+          ${s.phase === "qr_expired" && s.lastError ? `<p class="overdue" style="font-size:13px;margin:8px 0 0">${esc(s.lastError)}</p>` : ""}
         </div>
       </div>`;
   }

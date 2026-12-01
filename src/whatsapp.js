@@ -200,7 +200,7 @@ async function connect() {
       if (!isLinked()) {
         // Not linked yet and WhatsApp stopped issuing QR codes
         console.warn(`[whatsapp] QR session closed: ${reason}${code ? ` (code ${code})` : ''}`);
-        setState({ phase: 'qr_expired', qrSvg: null, qrExpiresAt: null });
+        setState({ phase: 'qr_expired', qrSvg: null, qrExpiresAt: null, lastError: `WhatsApp closed the connection: ${reason}${code ? ` (code ${code})` : ''}` });
         return;
       }
 
