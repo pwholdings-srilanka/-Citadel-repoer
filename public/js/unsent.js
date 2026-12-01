@@ -289,16 +289,44 @@
     load();
   }
 
+  // ---- Deep link from Zoho Books: /unsent?invoice=<invoice id or number> ----
+  // Opens the send window for that invoice straight away.
+  const linked = new URLSearchParams(location.search).get("invoice");
+  async function openLinked(initial) {
+    history.replaceState(null, "", "/unsent");
+    // Brand-new invoices may not be in the cache yet: refresh from Zoho once if not found
+    let data = initial;
+    const find = (d) => d?.invoices.find((i) => i.id === linked || i.number === linked);
+    let inv = find(data);
+    if (!inv) {
+      data = await load(true);
+      inv = find(data);
+    }
+    if (!inv) return toast(`Invoice ${linked} isn’t in the unsent list (already sent, paid or not open).`);
+    S.q = inv.number;
+    const q = document.getElementById("q");
+    if (q) q.value = S.q;
+    S.f = "all";
+    if (!inv.phone) {
+      drawRows();
+      return toast(`${inv.number} has no WhatsApp number in Zoho Books. Add one and sync again.`);
+    }
+    S.sel = new Set([inv.id]);
+    drawRows();
+    if (S.waStatus !== "connected") return; // the banner already explains how to connect
+    window.Sender.send([inv], { onDone: afterSend });
+  }
+
   // ---- Start ----
   shell();
-  window.Sender.resumeIfRunning(afterSend).then((cfg) => {
+  const startCfg = window.Sender.resumeIfRunning(afterSend).then((cfg) => {
     S.sendCfg = cfg;
     if (S.data) {
       drawBanners();
       drawSelbar();
     }
   });
-  api("/api/whatsapp/status")
+  const startWa = api("/api/whatsapp/status")
     .then(({ data }) => {
       S.waStatus = data.status;
       if (S.data) {
@@ -307,5 +335,6 @@
       }
     })
     .catch(() => {});
-  load();
+  const startLoad = load();
+  if (linked) Promise.all([startCfg, startWa, startLoad]).then(([, , data]) => data && openLinked(data));
 })();

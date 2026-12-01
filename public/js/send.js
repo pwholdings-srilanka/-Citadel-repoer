@@ -88,7 +88,7 @@
           <div class="rlist send-rlist">${list
             .map(
               (i) => `<div class="r"><div><b style="font-weight:500">${esc(i.name)}</b><br><small>${esc(i.number)} · ${esc(i.phone)}</small></div>
-              <span class="num">${esc(money(i.amount, i.currency))}</span></div>`
+              <span style="display:flex;align-items:center;gap:10px"><a class="btn ghost sm" href="/api/invoices/${esc(i.id)}/pdf" target="_blank" rel="noopener" title="Preview the invoice PDF">${icon("eye")}View invoice</a><span class="num">${esc(money(i.amount, i.currency))}</span></span></div>`
             )
             .join("")}</div>
         </div>
