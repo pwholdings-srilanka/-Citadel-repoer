@@ -242,11 +242,11 @@ async function init() {
   }
 }
 
-// "Link WhatsApp" / "Get a new code": start a QR session if not linked
+// "Link WhatsApp" / "Get a new code": start a QR session
 async function startLinking() {
-  if (isLinked() || ['starting', 'qr', 'connecting', 'connected'].includes(state.phase)) return status();
-  // A half-finished pairing can leave partial creds behind; start clean
-  fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+  if (['starting', 'qr', 'connecting', 'connected'].includes(state.phase)) return status();
+  // A half-finished pairing or stale creds can leave creds.json behind; start clean
+  clearAuth();
   manualLogout = false;
   await connect();
   return status();
