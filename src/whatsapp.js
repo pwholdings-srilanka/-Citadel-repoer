@@ -87,6 +87,21 @@ function closeSocket() {
   }
 }
 
+async function resolveWaVersion(B) {
+  try {
+    const wa = await B.fetchLatestWaWebVersion();
+    if (Array.isArray(wa?.version) && wa.version.length === 3) return wa.version;
+  } catch {
+    // fall back below if web.whatsapp.com is unreachable
+  }
+  try {
+    const { version } = await B.fetchLatestBaileysVersion();
+    return version;
+  } catch {
+    return undefined;
+  }
+}
+
 // ---- connection ----
 async function connect() {
   clearTimeout(retryTimer);
@@ -94,7 +109,7 @@ async function connect() {
 
   const B = await loadBaileys();
   const makeWASocket = B.default;
-  const { useMultiFileAuthState, makeCacheableSignalKeyStore, fetchLatestBaileysVersion, DisconnectReason } = B;
+  const { useMultiFileAuthState, makeCacheableSignalKeyStore, DisconnectReason } = B;
 
   const linked = isLinked();
   qrCount = 0;
@@ -102,13 +117,8 @@ async function connect() {
 
   const { state: auth, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
 
-  // Use the current WhatsApp Web version; fall back to Baileys' built-in one if GitHub is unreachable
-  let version;
-  try {
-    ({ version } = await fetchLatestBaileysVersion());
-  } catch {
-    version = undefined;
-  }
+  // Fetch the live WhatsApp Web version first (Baileys' GitHub version list can lag and trigger 405)
+  const version = await resolveWaVersion(B);
 
   const socket = makeWASocket({
     auth: { creds: auth.creds, keys: makeCacheableSignalKeyStore(auth.keys, logger) },
@@ -189,6 +199,7 @@ async function connect() {
 
       if (!isLinked()) {
         // Not linked yet and WhatsApp stopped issuing QR codes
+        console.warn(`[whatsapp] QR session closed: ${reason}${code ? ` (code ${code})` : ''}`);
         setState({ phase: 'qr_expired', qrSvg: null, qrExpiresAt: null });
         return;
       }
