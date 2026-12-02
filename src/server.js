@@ -229,6 +229,27 @@ app.post('/api/whatsapp/disconnect', async (req, res) => {
   res.json(whatsapp.status());
 });
 
+// Validate and check whether phone numbers are registered on WhatsApp
+app.post('/api/whatsapp/check', async (req, res) => {
+  const list = req.body?.phones;
+  if (!Array.isArray(list) || list.length > 100) {
+    return res.status(400).json({ error: 'Provide an array of up to 100 phone numbers.' });
+  }
+  const connected = Boolean(whatsapp.getSocket());
+  const results = [];
+  for (const raw of list) {
+    const input = String(raw ?? '');
+    const phone = invoices.normalizePhone(input);
+    if (!phone) {
+      results.push({ input, phone: null, valid: false, onWhatsApp: false, reason: 'Invalid phone number' });
+      continue;
+    }
+    const r = await whatsapp.checkOnWhatsApp(phone);
+    results.push({ input, phone, valid: true, onWhatsApp: r.exists, reason: r.reason });
+  }
+  res.json({ connected, results });
+});
+
 // ---- Message template ----
 app.get('/api/template', (req, res) => {
   res.json({
@@ -286,6 +307,17 @@ app.get('/api/invoices/unsent', async (req, res) => {
 // Navbar badge: cached count only, never calls Zoho
 app.get('/api/invoices/unsent-count', (req, res) => {
   res.json({ count: invoices.cachedUnsentCount() });
+});
+
+// Look up a single invoice by ID or number (supports paid/draft/already-sent invoices for deep links)
+app.get('/api/invoices/:id', async (req, res) => {
+  try {
+    const inv = await invoices.getById(req.params.id);
+    if (!inv) return res.status(404).json({ error: 'Invoice not found in Zoho Books' });
+    res.json({ ...invoices.publicInvoice(inv), alreadySent: history.sentInvoiceIds().has(inv.id) });
+  } catch (err) {
+    zohoFailure(res, err);
+  }
 });
 
 // Invoice PDF straight from Zoho (using the water-bill or maintenance template), shown in the browser
@@ -348,9 +380,17 @@ app.get('/api/send/config', (req, res) => {
   res.json({ mode: c.mode, testMode: c.testMode, testPhone: c.testPhone, delayMin: c.delayMin, delayMax: c.delayMax, activeJob: sender.activeJob() });
 });
 
-app.post('/api/send/preview', (req, res) => {
+app.post('/api/send/preview', async (req, res) => {
   try {
-    const p = sender.preview(req.body?.invoiceId, req.body?.text);
+    let p = sender.preview(req.body?.invoiceId, req.body?.text, req.body?.phone);
+    if (!p && req.body?.invoiceId) {
+      try {
+        await invoices.getById(String(req.body.invoiceId));
+      } catch (err) {
+        return zohoFailure(res, err);
+      }
+      p = sender.preview(req.body?.invoiceId, req.body?.text, req.body?.phone);
+    }
     if (!p) return res.status(404).json({ error: 'Invoice not found. Sync from Zoho and try again.' });
     res.json({ ...p, variables: template.VARIABLES, maxLength: template.MAX_LENGTH });
   } catch (err) {
@@ -361,7 +401,13 @@ app.post('/api/send/preview', (req, res) => {
 
 app.post('/api/send', async (req, res) => {
   try {
-    const result = await sender.start({ invoiceIds: req.body?.invoiceIds, resend: Boolean(req.body?.resend), text: req.body?.text });
+    const phoneOverrides = req.body?.phoneOverrides && typeof req.body.phoneOverrides === 'object' ? req.body.phoneOverrides : null;
+    const result = await sender.start({
+      invoiceIds: req.body?.invoiceIds,
+      resend: Boolean(req.body?.resend),
+      text: req.body?.text,
+      phoneOverrides,
+    });
     res.json({ ...result, job: sender.snapshot(result.jobId) });
   } catch (err) {
     if (err instanceof sender.SendError) return res.status(err.status).json({ error: err.message });

@@ -22,9 +22,15 @@
     ["all", "All"],
     ["ready", "Ready to send"],
     ["over", "Overdue"],
+    ["paid", "Paid"],
     ["miss", "Missing phone"],
   ];
   const sendable = (i) => Boolean(i.phone);
+  const bulkRows = (rows) => {
+    if (S.f === "miss") return rows;
+    const ready = rows.filter(sendable);
+    return ready.length ? ready : rows;
+  };
 
   function counts() {
     const list = S.data.invoices;
@@ -32,6 +38,7 @@
       all: list.length,
       ready: list.filter(sendable).length,
       over: list.filter((i) => i.overdue).length,
+      paid: list.filter((i) => i.paid).length,
       miss: list.filter((i) => !i.phone).length,
     };
   }
@@ -41,6 +48,7 @@
     return S.data.invoices.filter((i) => {
       if (S.f === "ready" && !sendable(i)) return false;
       if (S.f === "over" && !i.overdue) return false;
+      if (S.f === "paid" && !i.paid) return false;
       if (S.f === "miss" && i.phone) return false;
       if (!q) return true;
       return [i.number, i.name, i.phone].join(" ").toLowerCase().includes(q);
@@ -70,7 +78,7 @@
             <tbody id="rows">${skeletonRows()}</tbody>
           </table>
         </div>
-        <div class="tfoot"><span id="foot">Loading invoices from Zoho Books…</span><span>Only invoices with a phone number can be selected</span></div>
+        <div class="tfoot"><span id="foot">Loading invoices from Zoho Books…</span><span>You can add or edit WhatsApp numbers in the send window</span></div>
       </div>`;
     const q = document.getElementById("q");
     q.value = S.q;
@@ -99,7 +107,7 @@
       ([k, t]) => `<button class="chip" type="button" data-f="${k}" aria-pressed="${S.f === k}">${t}<span class="n">${c[k]}</span></button>`
     ).join("");
 
-    const selectable = rows.filter(sendable);
+    const selectable = bulkRows(rows);
     const allOn = selectable.length > 0 && selectable.every((i) => S.sel.has(i.id));
     const all = document.getElementById("all");
     all.checked = allOn;
@@ -112,11 +120,10 @@
       ? rows
           .map((i) => {
             const on = S.sel.has(i.id);
+            const tag = i.paid ? `<small>Paid</small>` : i.partiallyPaid ? `<small>Part paid</small>` : i.status === "draft" ? `<small>Draft</small>` : "";
             return `<tr class="${on ? "sel" : ""} ${i.phone ? "" : "nophone"}">
-              <td class="cb"><input type="checkbox" data-id="${esc(i.id)}" aria-label="Select ${esc(i.number)}" ${on ? "checked" : ""} ${
-                i.phone ? "" : 'disabled title="No phone number in Zoho"'
-              }></td>
-              <td class="inv">${esc(i.number)}${i.partiallyPaid ? `<small>Part paid</small>` : ""}</td>
+              <td class="cb"><input type="checkbox" data-id="${esc(i.id)}" aria-label="Select ${esc(i.number)}" ${on ? "checked" : ""}></td>
+              <td class="inv">${esc(i.number)}${tag}</td>
               <td data-m="full"><b style="font-weight:500">${esc(i.name)}</b></td>
               <td>${phoneCell(i)}</td>
               <td class="num"><b>${esc(money(i.amount, i.currency))}</b></td>
@@ -257,7 +264,7 @@
       drawRows();
     }
     if (a.dataset.act === "send" && S.data) {
-      const list = S.data.invoices.filter((i) => S.sel.has(i.id) && i.phone);
+      const list = S.data.invoices.filter((i) => S.sel.has(i.id));
       if (!list.length) return;
       window.Sender.send(list, { onDone: afterSend });
     }
@@ -267,7 +274,7 @@
     const t = e.target;
     if (!S.data) return;
     if (t.id === "all") {
-      visible().filter(sendable).forEach((i) => (t.checked ? S.sel.add(i.id) : S.sel.delete(i.id)));
+      bulkRows(visible()).forEach((i) => (t.checked ? S.sel.add(i.id) : S.sel.delete(i.id)));
       drawRows();
     } else if (t.dataset.id) {
       t.checked ? S.sel.add(t.dataset.id) : S.sel.delete(t.dataset.id);
@@ -277,7 +284,7 @@
 
   content.addEventListener("click", (e) => {
     if (e.target.id !== "selall-chip" || !S.data) return;
-    const ready = visible().filter(sendable);
+    const ready = bulkRows(visible());
     const allOn = ready.every((i) => S.sel.has(i.id));
     ready.forEach((i) => (allOn ? S.sel.delete(i.id) : S.sel.add(i.id)));
     drawRows();
@@ -294,27 +301,23 @@
   const linked = new URLSearchParams(location.search).get("invoice");
   async function openLinked(initial) {
     history.replaceState(null, "", "/unsent");
-    // Brand-new invoices may not be in the cache yet: refresh from Zoho once if not found
-    let data = initial;
     const find = (d) => d?.invoices.find((i) => i.id === linked || i.number === linked);
-    let inv = find(data);
+    let inv = find(initial);
     if (!inv) {
-      data = await load(true);
-      inv = find(data);
+      const res = await api(`/api/invoices/${encodeURIComponent(linked)}`);
+      if (res.ok) inv = res.data;
     }
-    if (!inv) return toast(`Invoice ${linked} isn’t in the unsent list (already sent, paid or not open).`);
-    S.q = inv.number;
-    const q = document.getElementById("q");
-    if (q) q.value = S.q;
-    S.f = "all";
-    if (!inv.phone) {
+    if (!inv) return toast(`Invoice ${linked} was not found in Zoho Books.`);
+    if (S.data?.invoices.some((i) => i.id === inv.id)) {
+      S.q = inv.number;
+      const q = document.getElementById("q");
+      if (q) q.value = S.q;
+      S.f = "all";
+      S.sel = new Set([inv.id]);
       drawRows();
-      return toast(`${inv.number} has no WhatsApp number in Zoho Books. Add one and sync again.`);
     }
-    S.sel = new Set([inv.id]);
-    drawRows();
-    if (S.waStatus !== "connected") return; // the banner already explains how to connect
-    window.Sender.send([inv], { onDone: afterSend });
+    if (S.waStatus !== "connected") return toast("WhatsApp is not connected. Connect it in Settings first.");
+    window.Sender.send([inv], { resend: Boolean(inv.alreadySent), onDone: afterSend });
   }
 
   // ---- Start ----

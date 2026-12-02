@@ -90,7 +90,7 @@ function messageText(custom) {
   return String(custom).replace(/\r\n/g, '\n');
 }
 
-async function start({ invoiceIds, resend = false, text = null }) {
+async function start({ invoiceIds, resend = false, text = null, phoneOverrides = null }) {
   const cfg = { ...config(), text: messageText(text) };
   if (activeJobId) throw new SendError('Another batch is still sending. Wait for it to finish first.', 409);
   if (cfg.testMode && !cfg.testPhone) {
@@ -103,19 +103,37 @@ async function start({ invoiceIds, resend = false, text = null }) {
   if (!ids.length) throw new SendError('No invoices selected.');
   if (ids.length > MAX_PER_JOB) throw new SendError(`Send at most ${MAX_PER_JOB} invoices at a time.`);
 
-  // Invoice details come from the last sync; sync once if some are missing
+  const overrides = new Map();
+  if (phoneOverrides && typeof phoneOverrides === 'object') {
+    for (const [id, raw] of Object.entries(phoneOverrides)) {
+      if (raw == null || String(raw).trim() === '') continue;
+      const phone = invoices.normalizePhone(raw);
+      if (!phone) throw new SendError(`Invalid WhatsApp number: "${String(raw).trim()}"`);
+      overrides.set(String(id), phone);
+    }
+  }
+
+  // Invoice details come from the last sync; sync once or fetch individual invoices if missing
   let found = invoices.getCached(ids);
   if (found.length < ids.length) {
     await invoices.sync();
     found = invoices.getCached(ids);
+    const have = new Set(found.map((i) => i.id));
+    for (const id of ids) {
+      if (have.has(id)) continue;
+      const one = await invoices.getById(id);
+      if (one) found.push(one);
+    }
   }
   const alreadySent = resend || cfg.testMode ? new Set() : history.sentInvoiceIds();
-  const list = found.filter((i) => !alreadySent.has(i.id));
+  const list = found
+    .filter((i) => !alreadySent.has(i.id))
+    .map((i) => (overrides.has(i.id) ? { ...i, phone: overrides.get(i.id) } : i));
   const noPhone = list.filter((i) => !i.phone);
   const sendable = list.filter((i) => i.phone);
   if (!sendable.length) {
     throw new SendError(
-      noPhone.length ? 'None of the selected invoices have a phone number.' : 'These invoices are already sent, paid, or no longer open in Zoho. Sync and try again.'
+      noPhone.length ? 'None of the selected invoices have a phone number.' : 'These invoices are already sent, void, or no longer in Zoho. Sync and try again.'
     );
   }
 
@@ -172,8 +190,8 @@ async function run(jobId, list, cfg) {
 
         // 1. Fresh invoice from Zoho
         const fresh = (await zoho.request('GET', `/invoices/${row.invoice_id}`)).invoice;
-        if (!fresh || Number(fresh.balance) <= 0 || ['paid', 'void', 'draft'].includes(fresh.status)) {
-          throw new Error(`Not sent: the invoice is ${fresh?.status || 'no longer open'} in Zoho`);
+        if (!fresh || String(fresh.status || '').toLowerCase() === 'void') {
+          throw new Error(`Not sent: the invoice is ${fresh?.status || 'not found'} in Zoho`);
         }
 
         // 2. Message
@@ -196,7 +214,8 @@ async function run(jobId, list, cfg) {
           caption: text,
         });
         history.setStatus(row.id, 'sent', { waMessageId: msg?.key?.id || null });
-        saveSentText.run(text, Number(fresh.balance), row.id); // keep the exact text that was sent
+        const sentAmount = Number(fresh.balance) > 0 ? Number(fresh.balance) : Number(fresh.total || 0);
+        saveSentText.run(text, sentAmount, row.id); // keep the exact text that was sent
       } catch (err) {
         const reason = err instanceof zoho.ZohoError ? `Zoho: ${err.message}` : err.message || 'Unknown error';
         history.setStatus(row.id, 'failed', { error: reason.slice(0, 300) });
@@ -244,13 +263,14 @@ const activeJob = () => activeJobId;
 
 // Message preview for the confirm window (from the last sync, no Zoho call)
 // `custom` previews edited text without saving it; `template` is the raw text to start editing from.
-function preview(invoiceId, custom = null) {
+function preview(invoiceId, custom = null, phoneOverride = null) {
   const [inv] = invoices.getCached([String(invoiceId)]);
   if (!inv) return null;
   const cfg = config();
   const raw = messageText(custom);
   let text = template.render(raw, template.valuesFor(inv.raw, { first_name: inv.contactFirstName }));
-  if (cfg.testMode) text = `🧪 TEST — meant for ${inv.name} (${inv.phone || 'no number'})\n\n${text}`;
+  const displayPhone = (phoneOverride ? invoices.normalizePhone(phoneOverride) : null) || inv.phone;
+  if (cfg.testMode) text = `🧪 TEST — meant for ${inv.name} (${displayPhone || 'no number'})\n\n${text}`;
   return { text, template: raw, fileName: `${inv.number}.pdf`, name: inv.name };
 }
 

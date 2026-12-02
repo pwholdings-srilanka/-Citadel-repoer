@@ -312,4 +312,30 @@ function waitForConnection(ms = 60000) {
   });
 }
 
-module.exports = { init, startLinking, logout, status, events, getSocket, waitForConnection };
+/** Checks whether a normalized phone number (e.g. "+94771234567") is registered on WhatsApp. */
+async function checkOnWhatsApp(phone) {
+  const s = module.exports.getSocket();
+  if (!s) return { connected: false, exists: null, jid: null, reason: 'WhatsApp is not connected' };
+  let timer;
+  try {
+    const res = await Promise.race([
+      s.onWhatsApp(phone),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Timed out')), 10000);
+      }),
+    ]);
+    const hit = Array.isArray(res) ? res[0] : null;
+    return {
+      connected: true,
+      exists: Boolean(hit?.exists),
+      jid: hit?.jid || null,
+      reason: hit?.exists ? null : 'Not registered on WhatsApp',
+    };
+  } catch {
+    return { connected: true, exists: null, jid: null, reason: 'Could not verify with WhatsApp' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+module.exports = { init, startLinking, logout, status, events, getSocket, waitForConnection, checkOnWhatsApp };

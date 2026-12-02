@@ -64,7 +64,7 @@ function valuesFor(invoice, contact) {
     resident_name: fullName,
     invoice_no: invoice.invoice_number || '',
     invoice_date: fmtDate(invoice.date),
-    amount: fmtMoney(invoice.balance ?? invoice.total, invoice.currency_code),
+    amount: fmtMoney(Number(invoice.balance) > 0 ? invoice.balance : (invoice.total ?? invoice.balance), invoice.currency_code),
     due_date: fmtDate(invoice.due_date),
   };
 }

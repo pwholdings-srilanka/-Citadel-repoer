@@ -13,6 +13,8 @@ const MAINTENANCE_TEMPLATE = (process.env.ZOHO_MAINTENANCE_TEMPLATE || 'test_1.1
 
 let cache = null; // { syncedAt, invoices: [...], currency }
 let syncing = null;
+let contactsById = new Map();
+const extraById = new Map();
 let templateCache = null; // { fetchedAt, templates: [...] }
 let templatesLoading = null;
 
@@ -67,55 +69,72 @@ async function fetchAll(path, params, listKey) {
   return items;
 }
 
+function buildInvoice(inv, contact, today = new Date().toISOString().slice(0, 10)) {
+  const { phone, problem } = phoneInfo(contact);
+  const status = String(inv.status || '').toLowerCase();
+  const balance = Number(inv.balance || 0);
+  const total = Number(inv.total || 0);
+  const paid = status === 'paid' || (balance <= 0 && total > 0);
+  const amount = balance > 0 ? balance : total;
+  return {
+    id: String(inv.invoice_id),
+    number: inv.invoice_number,
+    customerId: inv.customer_id,
+    name: inv.customer_name,
+    firstName: (contact?.first_name || inv.customer_name || '').trim().split(/\s+/)[0],
+    phone,
+    phoneProblem: problem, // null | 'missing' | 'landline' | 'invalid'
+    status,
+    paid,
+    amount,
+    balance,
+    total,
+    currency: inv.currency_code,
+    date: inv.date,
+    dueDate: inv.due_date,
+    overdue: !paid && Boolean(inv.due_date) && inv.due_date < today,
+    partiallyPaid: !paid && (status === 'partially_paid' || (balance > 0 && balance < total)),
+    // kept for the message template (phase 6)
+    raw: {
+      invoice_id: inv.invoice_id,
+      invoice_number: inv.invoice_number,
+      customer_name: inv.customer_name,
+      date: inv.date,
+      due_date: inv.due_date,
+      balance: inv.balance,
+      total: inv.total,
+      status,
+      currency_code: inv.currency_code,
+    },
+    contactFirstName: contact?.first_name || '',
+  };
+}
+
 async function sync() {
   if (syncing) return syncing;
   syncing = (async () => {
-    const [unpaid, partial, contacts] = await Promise.all([
-      fetchAll('/invoices', { status: 'unpaid' }, 'invoices'),
-      fetchAll('/invoices', { status: 'partially_paid' }, 'invoices'),
+    const [allInvoices, contacts] = await Promise.all([
+      fetchAll('/invoices', {}, 'invoices'),
       fetchAll('/contacts', { contact_type: 'customer' }, 'contacts'),
     ]);
 
-    const byContact = new Map(contacts.map((c) => [c.contact_id, c]));
+    contactsById = new Map(contacts.map((c) => [String(c.contact_id), c]));
+    extraById.clear();
     const seen = new Set();
     const today = new Date().toISOString().slice(0, 10);
 
-    const invoices = [...unpaid, ...partial]
-      .filter((inv) => !seen.has(inv.invoice_id) && seen.add(inv.invoice_id))
-      .filter((inv) => Number(inv.balance) > 0)
-      .map((inv) => {
-        const contact = byContact.get(inv.customer_id);
-        const { phone, problem } = phoneInfo(contact);
-        return {
-          id: inv.invoice_id,
-          number: inv.invoice_number,
-          customerId: inv.customer_id,
-          name: inv.customer_name,
-          firstName: (contact?.first_name || inv.customer_name || '').trim().split(/\s+/)[0],
-          phone,
-          phoneProblem: problem, // null | 'missing' | 'landline' | 'invalid'
-          amount: Number(inv.balance),
-          total: Number(inv.total),
-          currency: inv.currency_code,
-          date: inv.date,
-          dueDate: inv.due_date,
-          overdue: Boolean(inv.due_date) && inv.due_date < today,
-          partiallyPaid: inv.status === 'partially_paid' || Number(inv.balance) < Number(inv.total),
-          // kept for the message template (phase 6)
-          raw: {
-            invoice_id: inv.invoice_id,
-            invoice_number: inv.invoice_number,
-            customer_name: inv.customer_name,
-            date: inv.date,
-            due_date: inv.due_date,
-            balance: inv.balance,
-            total: inv.total,
-            currency_code: inv.currency_code,
-          },
-          contactFirstName: contact?.first_name || '',
-        };
+    const invoices = allInvoices
+      .filter((inv) => {
+        const id = String(inv.invoice_id || '');
+        return id && !seen.has(id) && seen.add(id);
       })
-      .sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || '') || a.number.localeCompare(b.number));
+      .filter((inv) => String(inv.status || '').toLowerCase() !== 'void')
+      .map((inv) => buildInvoice(inv, contactsById.get(String(inv.customer_id)), today))
+      .sort((a, b) => {
+        if (a.paid !== b.paid) return a.paid ? 1 : -1;
+        if (!a.paid) return (a.dueDate || '').localeCompare(b.dueDate || '') || a.number.localeCompare(b.number);
+        return (b.date || '').localeCompare(a.date || '') || b.number.localeCompare(a.number);
+      });
 
     cache = { syncedAt: new Date().toISOString(), invoices, currency: invoices[0]?.currency || null };
     return cache;
@@ -128,12 +147,44 @@ async function sync() {
   }
 }
 
-// Unsent = open in Zoho and never successfully sent from the portal (test sends don't count)
+// Unsent = not void in Zoho and never successfully sent from the portal (test sends don't count)
 async function getUnsent({ refresh = false } = {}) {
   if (refresh || !cache || Date.now() - new Date(cache.syncedAt) > CACHE_MS) await sync();
   const sent = history.sentInvoiceIds();
   const invoices = cache.invoices.filter((i) => !sent.has(i.id));
   return { syncedAt: cache.syncedAt, currency: cache.currency, invoices };
+}
+
+// Fetch one invoice by Zoho invoice_id or invoice_number (checks cache first, then Zoho)
+async function getById(idOrNumber) {
+  const key = String(idOrNumber || '').trim();
+  if (!key) return null;
+  const match = (list) => list?.find((i) => i.id === key || i.number === key);
+  const cached = match(cache?.invoices) || match([...extraById.values()]);
+  if (cached) return cached;
+
+  if (/^\d+$/.test(key)) {
+    const inv = (await zoho.request('GET', `/invoices/${key}`)).invoice;
+    if (!inv || String(inv.status || '').toLowerCase() === 'void') return null;
+    let contact = contactsById.get(String(inv.customer_id));
+    if (!contact && inv.customer_id) {
+      try {
+        contact = (await zoho.request('GET', `/contacts/${inv.customer_id}`)).contact;
+        if (contact) contactsById.set(String(inv.customer_id), contact);
+      } catch {
+        // contact lookup is best-effort for phone number
+      }
+    }
+    const built = buildInvoice(inv, contact);
+    extraById.set(built.id, built);
+    if (cache && !cache.invoices.some((i) => i.id === built.id)) {
+      cache.invoices.push(built);
+    }
+    return built;
+  }
+
+  await sync();
+  return match(cache?.invoices) || null;
 }
 
 // Cached numbers only (never calls Zoho) — for the navbar badge
@@ -145,8 +196,11 @@ function cachedUnsentCount() {
 
 // Look up invoices by id from the cache (for sending)
 function getCached(ids) {
-  const set = new Set(ids);
-  return (cache?.invoices || []).filter((i) => set.has(i.id));
+  const set = new Set((ids || []).map(String));
+  const map = new Map();
+  for (const i of cache?.invoices || []) if (set.has(i.id)) map.set(i.id, i);
+  for (const i of extraById.values()) if (set.has(i.id) && !map.has(i.id)) map.set(i.id, i);
+  return [...map.values()];
 }
 
 // Strip internal fields before sending to the browser
@@ -271,6 +325,7 @@ function clearTemplateCache() {
 module.exports = {
   sync,
   getUnsent,
+  getById,
   cachedUnsentCount,
   getCached,
   publicInvoice,

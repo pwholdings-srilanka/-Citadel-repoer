@@ -84,11 +84,30 @@
               </div></div>
             </div>
           </div>
-          <p class="label" style="margin-top:18px">Recipients (${n})</p>
+          <div class="prev-h" style="margin-top:18px">
+            <p class="label" style="margin:0">Recipients (${n})</p>
+            <span id="send-rcpt-err" class="over" style="font-size:13px"></span>
+          </div>
           <div class="rlist send-rlist">${list
             .map(
-              (i) => `<div class="r"><div><b style="font-weight:500">${esc(i.name)}</b><br><small>${esc(i.number)} · ${esc(i.phone)}</small></div>
-              <span style="display:flex;align-items:center;gap:10px"><a class="btn ghost sm" href="/api/invoices/${esc(i.id)}/pdf" target="_blank" rel="noopener" title="Preview the invoice PDF">${icon("eye")}View invoice</a><span class="num">${esc(money(i.amount, i.currency))}</span></span></div>`
+              (i) => `<div class="r send-rcpt" data-rcpt="${esc(i.id)}">
+                <div class="rcpt-main">
+                  <div class="rcpt-head">
+                    <b style="font-weight:500">${esc(i.name)}</b>
+                    <small>${esc(i.number)}${i.paid ? " · Paid" : ""}</small>
+                  </div>
+                  <div class="rcpt-phone">
+                    <input type="tel" class="phone-in" data-phone-in="${esc(i.id)}" value="${esc(i.phone || "")}" placeholder="Enter WhatsApp number (e.g. 0771234567)" autocomplete="off" aria-label="WhatsApp number for ${esc(i.name)}">
+                    <button class="btn ghost sm" type="button" data-phone-check="${esc(i.id)}">Check</button>
+                    <button class="btn ghost sm" type="button" data-phone-reset="${esc(i.id)}" hidden>Reset</button>
+                  </div>
+                  <div class="wa-chk" data-phone-status="${esc(i.id)}"></div>
+                </div>
+                <span class="rcpt-actions">
+                  <a class="btn ghost sm" href="/api/invoices/${esc(i.id)}/pdf" target="_blank" rel="noopener" title="Preview the invoice PDF">${icon("eye")}View invoice</a>
+                  <span class="num">${esc(money(i.amount, i.currency))}</span>
+                </span>
+              </div>`
             )
             .join("")}</div>
         </div>
@@ -103,18 +122,217 @@
       const saveBox = modal.querySelector("#send-save");
       const ta = modal.querySelector("#send-tpl");
       const errEl = modal.querySelector("#send-tpl-err");
+      const rcptErrEl = modal.querySelector("#send-rcpt-err");
       const countEl = modal.querySelector("#send-tpl-count");
       const prevEl = modal.querySelector("#send-prev");
       let original = null; // saved template text
       let maxLength = 1000;
       let valid = true;
 
+      const phoneState = new Map(
+        list.map((i) => [
+          i.id,
+          {
+            original: i.phone || "",
+            value: i.phone || "",
+            normalized: i.phone || "",
+            status: i.phone ? "checking" : "missing",
+            reason: "",
+            seq: 0,
+            timer: null,
+          },
+        ])
+      );
+
+      function renderPhone(id) {
+        const st = phoneState.get(id);
+        const row = modal.querySelector(`[data-rcpt="${CSS.escape(id)}"]`);
+        const badge = modal.querySelector(`[data-phone-status="${CSS.escape(id)}"]`);
+        const resetPhoneBtn = modal.querySelector(`[data-phone-reset="${CSS.escape(id)}"]`);
+        if (!st || !badge) return;
+
+        if (resetPhoneBtn) resetPhoneBtn.hidden = st.value.trim() === st.original;
+        const bad = ["missing", "invalid", "not_wa"].includes(st.status);
+        row?.classList.toggle("err", bad);
+
+        if (st.status === "missing") {
+          badge.className = "wa-chk warn";
+          badge.innerHTML = `${icon("alert")}No number — add a WhatsApp number`;
+        } else if (st.status === "checking") {
+          badge.className = "wa-chk checking";
+          badge.innerHTML = `<span class="spin" style="width:12px;height:12px"></span>Checking WhatsApp…`;
+        } else if (st.status === "ok") {
+          const diff = st.normalized && st.normalized !== st.value.trim();
+          badge.className = "wa-chk ok";
+          badge.innerHTML = `${icon("check")}On WhatsApp${diff ? ` (${esc(st.normalized)})` : ""}`;
+        } else if (st.status === "invalid") {
+          badge.className = "wa-chk bad";
+          badge.innerHTML = `${icon("x")}${esc(st.reason || "Invalid phone number")}`;
+        } else if (st.status === "not_wa") {
+          badge.className = "wa-chk bad";
+          badge.innerHTML = `${icon("x")}Not on WhatsApp — enter another number`;
+        } else {
+          badge.className = "wa-chk warn";
+          badge.innerHTML = `${icon("alert")}${esc(st.reason || "Could not verify with WhatsApp")}`;
+        }
+      }
+
+      function syncGoBtn() {
+        const states = [...phoneState.values()];
+        const missing = states.filter((s) => s.status === "missing").length;
+        const bad = states.filter((s) => s.status === "invalid" || s.status === "not_wa").length;
+        const checking = states.filter((s) => s.status === "checking").length;
+
+        if (bad) rcptErrEl.textContent = `${bad} number${bad === 1 ? " is" : "s are"} invalid or not on WhatsApp.`;
+        else if (missing) rcptErrEl.textContent = `${missing} recipient${missing === 1 ? "" : "s"} need${missing === 1 ? "s" : ""} a WhatsApp number.`;
+        else if (checking) rcptErrEl.textContent = "Checking WhatsApp numbers…";
+        else rcptErrEl.textContent = "";
+
+        const phoneBlocked = missing > 0 || bad > 0 || checking > 0;
+        goBtn.disabled = !valid || (cfg.testMode && !cfg.testPhone) || phoneBlocked;
+      }
+
+      async function checkPhones(ids) {
+        const toCheck = [];
+        for (const id of ids) {
+          const st = phoneState.get(id);
+          if (!st) continue;
+          clearTimeout(st.timer);
+          const raw = st.value.trim();
+          if (!raw) {
+            st.seq += 1;
+            st.normalized = "";
+            st.status = "missing";
+            st.reason = "";
+            renderPhone(id);
+            continue;
+          }
+          const mySeq = ++st.seq;
+          st.status = "checking";
+          st.reason = "";
+          renderPhone(id);
+          toCheck.push({ id, raw, mySeq });
+        }
+        syncGoBtn();
+        if (!toCheck.length) return;
+
+        for (let i = 0; i < toCheck.length; i += 10) {
+          const chunk = toCheck.slice(i, i + 10);
+          const res = await api("/api/whatsapp/check", {
+            method: "POST",
+            body: { phones: chunk.map((x) => x.raw) },
+          });
+          if (!modal.contains(goBtn)) return;
+
+          chunk.forEach((item, idx) => {
+            const st = phoneState.get(item.id);
+            if (!st || st.seq !== item.mySeq) return;
+            if (!res.ok) {
+              st.status = "unverified";
+              st.reason = res.data?.error || "Could not verify with WhatsApp";
+            } else {
+              const r = res.data.results?.[idx];
+              if (!r || !r.valid) {
+                st.normalized = "";
+                st.status = "invalid";
+                st.reason = r?.reason || "Invalid phone number";
+              } else if (r.onWhatsApp === true) {
+                st.normalized = r.phone;
+                st.status = "ok";
+                st.reason = "";
+              } else if (r.onWhatsApp === false) {
+                st.normalized = r.phone;
+                st.status = "not_wa";
+                st.reason = r.reason || "Not registered on WhatsApp";
+              } else {
+                st.normalized = r.phone;
+                st.status = "unverified";
+                st.reason = r.reason || "Could not verify with WhatsApp";
+              }
+            }
+            renderPhone(item.id);
+          });
+          syncGoBtn();
+          if (cfg.testMode && chunk.some((x) => x.id === list[0].id)) {
+            loadPreview(original != null ? ta.value : null);
+          }
+        }
+      }
+
+      for (const i of list) renderPhone(i.id);
+      syncGoBtn();
+      checkPhones(list.filter((i) => i.phone).map((i) => i.id));
+
+      modal.querySelector(".send-rlist").addEventListener("input", (e) => {
+        const inp = e.target.closest("[data-phone-in]");
+        if (!inp) return;
+        const id = inp.dataset.phoneIn;
+        const st = phoneState.get(id);
+        if (!st) return;
+        st.value = inp.value;
+        st.normalized = "";
+        clearTimeout(st.timer);
+        if (!inp.value.trim()) {
+          st.seq += 1;
+          st.status = "missing";
+          st.reason = "";
+          renderPhone(id);
+          syncGoBtn();
+          return;
+        }
+        st.status = "checking";
+        renderPhone(id);
+        syncGoBtn();
+        st.timer = setTimeout(() => checkPhones([id]), 650);
+      });
+
+      modal.querySelector(".send-rlist").addEventListener("focusout", (e) => {
+        const inp = e.target.closest("[data-phone-in]");
+        if (!inp) return;
+        const id = inp.dataset.phoneIn;
+        const st = phoneState.get(id);
+        if (st?.timer) checkPhones([id]);
+      });
+
+      modal.querySelector(".send-rlist").addEventListener("keydown", (e) => {
+        if (e.key !== "Enter") return;
+        const inp = e.target.closest("[data-phone-in]");
+        if (!inp) return;
+        e.preventDefault();
+        checkPhones([inp.dataset.phoneIn]);
+      });
+
+      modal.querySelector(".send-rlist").addEventListener("click", (e) => {
+        const chk = e.target.closest("[data-phone-check]");
+        if (chk) {
+          checkPhones([chk.dataset.phoneCheck]);
+          return;
+        }
+        const rst = e.target.closest("[data-phone-reset]");
+        if (rst) {
+          const id = rst.dataset.phoneReset;
+          const st = phoneState.get(id);
+          const inp = modal.querySelector(`[data-phone-in="${CSS.escape(id)}"]`);
+          if (!st || !inp) return;
+          inp.value = st.original;
+          st.value = st.original;
+          st.normalized = st.original;
+          checkPhones([id]);
+        }
+      });
+
       modal.querySelectorAll("[data-x]").forEach((b) => b.addEventListener("click", close));
       goBtn.addEventListener("click", () => {
-        if (!valid) return;
+        if (!valid || goBtn.disabled) return;
         const text = original != null && ta.value !== original ? ta.value : null;
+        const phoneOverrides = {};
+        for (const i of list) {
+          const st = phoneState.get(i.id);
+          const chosen = st?.normalized || st?.value?.trim() || "";
+          if (chosen && chosen !== st.original) phoneOverrides[i.id] = chosen;
+        }
         onClose = null;
-        resolve({ text, saveDefault: Boolean(text) && saveBox.checked });
+        resolve({ text, saveDefault: Boolean(text) && saveBox.checked, phoneOverrides });
       });
 
       // Exact message text for the first recipient, rendered by the server.
@@ -122,7 +340,9 @@
       let seq = 0;
       async function loadPreview(text) {
         const my = ++seq;
-        const { ok, data } = await api("/api/send/preview", { method: "POST", body: { invoiceId: list[0].id, text } });
+        const firstSt = phoneState.get(list[0].id);
+        const phone = firstSt?.normalized || firstSt?.value?.trim() || null;
+        const { ok, data } = await api("/api/send/preview", { method: "POST", body: { invoiceId: list[0].id, text, phone } });
         if (my !== seq || !modal.contains(prevEl)) return null; // a newer request won, or the window changed
         if (ok) prevEl.textContent = data.text;
         return { ok, data };
@@ -131,7 +351,7 @@
       function setValid(ok, msg = "") {
         valid = ok;
         errEl.textContent = msg;
-        if (!(cfg.testMode && !cfg.testPhone)) goBtn.disabled = !ok;
+        syncGoBtn();
       }
 
       let timer = null;
@@ -237,7 +457,10 @@
     });
     modal.querySelector("[data-retry]")?.addEventListener("click", async (e) => {
       e.target.disabled = true;
-      const res = await api("/api/send", { method: "POST", body: { invoiceIds: failedIds, resend: true, text: cfg?.text || null } });
+      const res = await api("/api/send", {
+        method: "POST",
+        body: { invoiceIds: failedIds, resend: true, text: cfg?.text || null, phoneOverrides: cfg?.phoneOverrides || null },
+      });
       if (!res.ok) {
         toast(res.data.error || "Couldn’t retry");
         e.target.disabled = false;
@@ -291,7 +514,11 @@
       if (!saved.ok) toast(saved.data.error || "Couldn’t save the default message. Sending with your edit anyway.");
     }
     cfg.text = choice.text; // reused if failed ones are retried
-    const res = await api("/api/send", { method: "POST", body: { invoiceIds: list.map((i) => i.id), resend, text: choice.text } });
+    cfg.phoneOverrides = choice.phoneOverrides;
+    const res = await api("/api/send", {
+      method: "POST",
+      body: { invoiceIds: list.map((i) => i.id), resend, text: choice.text, phoneOverrides: choice.phoneOverrides },
+    });
     if (!res.ok) {
       close();
       toast(res.data.error || "Couldn’t start sending");
