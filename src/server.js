@@ -10,6 +10,7 @@ const SQLiteStore = require('./session-store');
 const template = require('./template');
 const history = require('./history');
 const invoices = require('./invoices');
+const payments = require('./payments');
 const sender = require('./sender');
 
 const PORT = process.env.PORT || 3000;
@@ -269,6 +270,23 @@ app.put('/api/template', (req, res) => {
   }
 });
 
+app.get('/api/template/payment', (req, res) => {
+  res.json({
+    ...template.getPayment(),
+    variables: template.PAYMENT_VARIABLES,
+    defaultText: template.DEFAULT_PAYMENT_TEXT,
+    maxLength: template.MAX_LENGTH,
+  });
+});
+
+app.put('/api/template/payment', (req, res) => {
+  try {
+    res.json(template.savePayment(req.body?.text));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
 // Real values for the preview: the most recent unpaid invoice in Zoho Books
 app.get('/api/template/example', async (req, res) => {
   try {
@@ -290,9 +308,9 @@ app.get('/api/template/example', async (req, res) => {
 });
 
 // ---- Invoices ----
-// Zoho problems come back as 502 with a reason the page can show (not_connected / expired / other)
+// Zoho problems come back as 502 with a reason the page can show (not_connected / expired / permission / other)
 function zohoFailure(res, err) {
-  const code = err.code === 'not_connected' || err.code === 'expired' ? err.code : 'zoho_error';
+  const code = ['not_connected', 'expired', 'permission'].includes(err.code) ? err.code : 'zoho_error';
   res.status(502).json({ error: zoho.describe(err), code, zoho: zoho.status().state });
 }
 
@@ -343,6 +361,44 @@ app.get('/api/invoices/:id/pdf', async (req, res) => {
   }
 });
 
+// ---- Payments Received ----
+app.get('/api/payments/unsent', async (req, res) => {
+  try {
+    const data = await payments.getUnsent({ refresh: req.query.refresh === '1' });
+    res.json({ ...data, payments: data.payments.map(payments.publicPayment) });
+  } catch (err) {
+    zohoFailure(res, err);
+  }
+});
+
+app.get('/api/payments/:id', async (req, res) => {
+  try {
+    const p = await payments.getById(req.params.id);
+    if (!p) return res.status(404).json({ error: 'Payment not found in Zoho Books' });
+    res.json({ ...payments.publicPayment(p), alreadySent: history.sentPaymentIds().has(p.id) });
+  } catch (err) {
+    zohoFailure(res, err);
+  }
+});
+
+app.get('/api/payments/:id/pdf', async (req, res) => {
+  if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ error: 'Bad payment id' });
+  try {
+    const { pdf, paymentNumber } = await payments.fetchPdf(req.params.id, { withMeta: true });
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="receipt-${req.params.id}.pdf"`,
+      'Cache-Control': 'no-store',
+      'X-Payment-Number': paymentNumber || '',
+    });
+    res.send(pdf);
+  } catch (err) {
+    console.error(`[pdf] Payment ${req.params.id} failed:`, zoho.describe(err));
+    const status = err.status === 401 || err.status === 403 ? 403 : 500;
+    res.status(status).type('text').send(`Couldn’t load the receipt PDF from Zoho Books: ${zoho.describe(err)}`);
+  }
+});
+
 // ---- Dashboard ----
 app.get('/api/dashboard', async (req, res) => {
   const result = {
@@ -383,17 +439,27 @@ app.get('/api/send/config', (req, res) => {
 
 app.post('/api/send/preview', async (req, res) => {
   try {
-    let p = sender.preview(req.body?.invoiceId, req.body?.text, req.body?.phone);
+    const docType = req.body?.docType === 'payment' ? 'payment' : 'invoice';
+    const source = docType === 'payment' ? payments : invoices;
+    let p = sender.preview(req.body?.invoiceId, req.body?.text, req.body?.phone, docType);
     if (!p && req.body?.invoiceId) {
       try {
-        await invoices.getById(String(req.body.invoiceId));
+        await source.getById(String(req.body.invoiceId));
       } catch (err) {
         return zohoFailure(res, err);
       }
-      p = sender.preview(req.body?.invoiceId, req.body?.text, req.body?.phone);
+      p = sender.preview(req.body?.invoiceId, req.body?.text, req.body?.phone, docType);
     }
-    if (!p) return res.status(404).json({ error: 'Invoice not found. Sync from Zoho and try again.' });
-    res.json({ ...p, variables: template.VARIABLES, maxLength: template.MAX_LENGTH });
+    if (!p) {
+      return res.status(404).json({
+        error: `${docType === 'payment' ? 'Payment' : 'Invoice'} not found. Sync from Zoho and try again.`,
+      });
+    }
+    res.json({
+      ...p,
+      variables: docType === 'payment' ? template.PAYMENT_VARIABLES : template.VARIABLES,
+      maxLength: template.MAX_LENGTH,
+    });
   } catch (err) {
     if (err instanceof sender.SendError) return res.status(err.status).json({ error: err.message });
     throw err;
@@ -403,11 +469,13 @@ app.post('/api/send/preview', async (req, res) => {
 app.post('/api/send', async (req, res) => {
   try {
     const phoneOverrides = req.body?.phoneOverrides && typeof req.body.phoneOverrides === 'object' ? req.body.phoneOverrides : null;
+    const docType = req.body?.docType === 'payment' ? 'payment' : 'invoice';
     const result = await sender.start({
       invoiceIds: req.body?.invoiceIds,
       resend: Boolean(req.body?.resend),
       text: req.body?.text,
       phoneOverrides,
+      docType,
     });
     res.json({ ...result, job: sender.snapshot(result.jobId) });
   } catch (err) {

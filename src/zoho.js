@@ -25,8 +25,14 @@ const REGIONS = {
   'com.cn': { accounts: 'https://accounts.zoho.com.cn', api: 'https://www.zohoapis.com.cn' },
 };
 
-// Invoices (incl. PDFs & template assignment), contacts (phone numbers), organization & template settings
-const SCOPES = ['ZohoBooks.invoices.READ', 'ZohoBooks.invoices.UPDATE', 'ZohoBooks.contacts.READ', 'ZohoBooks.settings.READ'];
+// Invoices & Payments Received (incl. PDFs & template assignment), contacts (phone numbers), organization & template settings
+const SCOPES = [
+  'ZohoBooks.invoices.READ',
+  'ZohoBooks.invoices.UPDATE',
+  'ZohoBooks.customerpayments.READ',
+  'ZohoBooks.contacts.READ',
+  'ZohoBooks.settings.READ',
+];
 
 // Zoho errors that mean the refresh token itself is no longer valid
 const TOKEN_DEAD = new Set(['invalid_code', 'invalid_token', 'invalid_client', 'access_denied']);

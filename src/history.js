@@ -41,6 +41,12 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS sends_wamsg   ON sends (wa_message_id);
 `);
 
+try {
+  db.exec("ALTER TABLE sends ADD COLUMN doc_type TEXT NOT NULL DEFAULT 'invoice'");
+} catch {
+  // column already exists
+}
+
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 const STATUSES = ['queued', 'sending', 'sent', 'delivered', 'read', 'failed'];
 
@@ -50,8 +56,8 @@ const q = {
   getJob: db.prepare('SELECT * FROM send_jobs WHERE id = ?'),
   jobSends: db.prepare('SELECT * FROM sends WHERE job_id = ? ORDER BY id'),
   addSend: db.prepare(`
-    INSERT INTO sends (job_id, invoice_id, invoice_number, customer_id, customer_name, phone, amount, currency, due_date, message, test_mode)
-    VALUES (@job_id, @invoice_id, @invoice_number, @customer_id, @customer_name, @phone, @amount, @currency, @due_date, @message, @test_mode)`),
+    INSERT INTO sends (job_id, doc_type, invoice_id, invoice_number, customer_id, customer_name, phone, amount, currency, due_date, message, test_mode)
+    VALUES (@job_id, @doc_type, @invoice_id, @invoice_number, @customer_id, @customer_name, @phone, @amount, @currency, @due_date, @message, @test_mode)`),
   getSend: db.prepare('SELECT * FROM sends WHERE id = ?'),
   setStatus: db.prepare(`
     UPDATE sends SET status = @status, error = @error, wa_message_id = COALESCE(@wa_message_id, wa_message_id),
@@ -65,8 +71,9 @@ const q = {
       delivered_at = COALESCE(delivered_at, ${NOW}), updated_at = ${NOW}
     WHERE wa_message_id = @wa_message_id
       AND (status = 'sent' OR (status = 'delivered' AND @status = 'read'))`),
-  // Invoices that were successfully sent at least once (excludes test-mode sends)
-  sentInvoiceIds: db.prepare(`SELECT DISTINCT invoice_id FROM sends WHERE status IN ('sent', 'delivered', 'read') AND test_mode = 0`),
+  // Invoices and payments that were successfully sent at least once (excludes test-mode sends)
+  sentInvoiceIds: db.prepare(`SELECT DISTINCT invoice_id FROM sends WHERE status IN ('sent', 'delivered', 'read') AND test_mode = 0 AND doc_type = 'invoice'`),
+  sentPaymentIds: db.prepare(`SELECT DISTINCT invoice_id FROM sends WHERE status IN ('sent', 'delivered', 'read') AND test_mode = 0 AND doc_type = 'payment'`),
 };
 
 const createJob = (id, total, testMode = false) => q.createJob.run(id, total, testMode ? 1 : 0);
@@ -78,7 +85,7 @@ const getJob = (id) => {
 
 function addSend(row) {
   const info = q.addSend.run({
-    job_id: null, customer_id: null, customer_name: null, phone: null, amount: null,
+    job_id: null, doc_type: 'invoice', customer_id: null, customer_name: null, phone: null, amount: null,
     currency: null, due_date: null, message: null, ...row, test_mode: row.test_mode ? 1 : 0,
   });
   return q.getSend.get(info.lastInsertRowid);
@@ -97,6 +104,7 @@ function applyReceipt(waMessageId, status) {
 }
 
 const sentInvoiceIds = () => new Set(q.sentInvoiceIds.all().map((r) => r.invoice_id));
+const sentPaymentIds = () => new Set(q.sentPaymentIds.all().map((r) => r.invoice_id));
 
 // Sent page list: newest first, with optional search / status / date filters
 function listSends({ search = '', status = 'all', since = null, limit = 200, offset = 0 } = {}) {
@@ -197,6 +205,6 @@ const recentJobs = (limit = 6) => q2.jobs.all(limit);
 const recentFailures = (limit = 3) => q2.failures.all(limit);
 
 module.exports = {
-  createJob, finishJob, getJob, addSend, setStatus, applyReceipt, sentInvoiceIds, listSends,
+  createJob, finishJob, getJob, addSend, setStatus, applyReceipt, sentInvoiceIds, sentPaymentIds, listSends,
   removeQueued, failInterrupted, dashboardStats, recentJobs, recentFailures, STATUSES,
 };

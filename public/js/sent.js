@@ -89,7 +89,7 @@
             const w = when(r.sent_at || r.created_at);
             return `<tr>
               <td class="nowrap"><b style="font-weight:500">${esc(w.day)}</b><small>${esc(w.time)}${r.test_mode ? " · test" : ""}</small></td>
-              <td class="inv">${esc(r.invoice_number)}</td>
+              <td class="inv">${esc(r.invoice_number)}${r.doc_type === "payment" ? "<small>Receipt</small>" : ""}</td>
               <td data-m="full">${esc(r.customer_name || "")}</td>
               <td class="phone">${esc(r.phone || "")}</td>
               <td class="num"><b>${r.amount != null ? esc(money(r.amount, r.currency || "LKR")) : ""}</b></td>
@@ -125,8 +125,16 @@
     draw();
   }
 
-  // A sent row -> the shape the send window expects (one row per invoice, newest first)
-  const toItem = (r) => ({ id: r.invoice_id, number: r.invoice_number, name: r.customer_name, phone: r.phone, amount: r.amount, currency: r.currency });
+  // A sent row -> the shape the send window expects (one row per invoice/payment, newest first)
+  const toItem = (r) => ({
+    id: r.invoice_id,
+    number: r.invoice_number,
+    name: r.customer_name,
+    phone: r.phone,
+    amount: r.amount,
+    currency: r.currency,
+    docType: r.doc_type || "invoice",
+  });
 
   document.addEventListener("click", async (e) => {
     const sf = e.target.closest("[data-sf]");
@@ -140,20 +148,29 @@
     const one = e.target.closest("[data-resend]");
     if (one && S.data) {
       const row = S.data.rows.find((r) => String(r.id) === one.dataset.resend);
-      if (row) window.Sender.send([toItem(row)], { resend: true, onDone: load });
+      if (row) window.Sender.send([toItem(row)], { resend: true, docType: row.doc_type || "invoice", onDone: load });
     }
 
     if (e.target.closest('[data-act="resendall"]')) {
-      // Failed invoices (all dates), skipping any that were later sent successfully
+      // Failed items (all dates), skipping any that were later sent successfully
       const res = await api(`/api/sent?${new URLSearchParams({ status: "all", range: "all" })}`);
       if (!res.ok) return;
-      const okIds = new Set(res.data.rows.filter((r) => ["sent", "delivered", "read"].includes(r.status) && !r.test_mode).map((r) => r.invoice_id));
+      const okKeys = new Set(
+        res.data.rows
+          .filter((r) => ["sent", "delivered", "read"].includes(r.status) && !r.test_mode)
+          .map((r) => `${r.doc_type || "invoice"}:${r.invoice_id}`)
+      );
       const seen = new Set();
-      const list = res.data.rows
-        .filter((r) => r.status === "failed" && !okIds.has(r.invoice_id) && !seen.has(r.invoice_id) && seen.add(r.invoice_id))
+      const allFailed = res.data.rows
+        .filter((r) => {
+          const k = `${r.doc_type || "invoice"}:${r.invoice_id}`;
+          return r.status === "failed" && !okKeys.has(k) && !seen.has(k) && seen.add(k);
+        })
         .map(toItem);
-      if (!list.length) return window.UI.toast("Every failed invoice has since been sent");
-      window.Sender.send(list, { resend: true, onDone: load });
+      if (!allFailed.length) return window.UI.toast("Every failed item has since been sent");
+      const firstType = allFailed[0].docType;
+      const sameType = allFailed.filter((i) => i.docType === firstType);
+      window.Sender.send(sameType, { resend: true, docType: firstType, onDone: load });
     }
   });
 

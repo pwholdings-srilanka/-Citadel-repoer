@@ -270,6 +270,25 @@ main { position: relative; z-index: 1; }
 .banner.info { background: var(--surface); border-color: var(--line-2); }
 @media (max-width: 600px) { .banner .acts { margin-left: 30px; } }
 
+/* ---------- Section tabs ---------- */
+.section-tabs {
+  display: inline-flex; gap: 6px; padding: 5px; margin-bottom: 16px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r);
+  box-shadow: var(--shadow); flex-wrap: wrap;
+}
+.section-tab {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 9px 16px; border: 0; border-radius: calc(var(--r) - 4px);
+  background: transparent; color: var(--muted); font-weight: 600; font-size: 14.5px; cursor: pointer;
+}
+.section-tab:hover { color: var(--ink); background: var(--surface-2); }
+.section-tab[aria-selected="true"] { background: var(--brand); color: #fff; }
+.section-tab .n {
+  padding: 1px 7px; border-radius: 99px; font-size: 12px; font-weight: 600;
+  background: rgba(0, 0, 0, 0.08);
+}
+.section-tab[aria-selected="true"] .n { background: rgba(255, 255, 255, 0.22); color: #fff; }
+
 /* ---------- Toolbar, search, chips ---------- */
 .toolbar {
   display: flex; flex-wrap: wrap; gap: 10px; align-items: center;

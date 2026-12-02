@@ -1,4 +1,4 @@
-// Unsent invoices: live from Zoho Books, with search, filters, selection and sending.
+// Unsent invoices & Payments Received: live from Zoho Books, with search, filters, selection and sending.
 
 (() => {
   const { icon, esc, money, fmtDay, ago, emptyBox, errBanner, warnBanner, api, busy, toast } = window.UI;
@@ -7,24 +7,43 @@
   const synced = document.getElementById("synced");
   const syncBtn = document.getElementById("sync-btn");
   const selbar = document.getElementById("selbar");
+  const tabsEl = document.getElementById("section-tabs");
+  const titleEl = document.getElementById("page-title");
+  const subEl = document.getElementById("page-sub");
+
+  const params = new URLSearchParams(location.search);
+  const linkedInv = params.get("invoice");
+  const linkedPay = params.get("payment");
+  const initialTab = linkedPay || params.get("tab") === "payments" ? "payments" : "invoices";
 
   const S = {
-    data: null, // { syncedAt, currency, invoices }
+    tab: initialTab, // "invoices" | "payments"
+    cache: { invoices: null, payments: null }, // { syncedAt, currency, items }
+    errors: { invoices: null, payments: null },
     waStatus: "disconnected",
     sendCfg: null, // { testMode, testPhone, ... }
     q: "",
-    f: new URLSearchParams(location.search).get("filter") || "all",
+    f: params.get("filter") || "all",
     sel: new Set(),
   };
   syncBtn.innerHTML = `${icon("refresh")}Sync from Zoho`;
 
-  const FILTERS = [
+  const INV_FILTERS = [
     ["all", "All"],
     ["ready", "Ready to send"],
     ["over", "Overdue"],
     ["paid", "Paid"],
     ["miss", "Missing phone"],
   ];
+  const PAY_FILTERS = [
+    ["all", "All"],
+    ["ready", "Ready to send"],
+    ["miss", "Missing phone"],
+  ];
+
+  const isPayments = () => S.tab === "payments";
+  const currentData = () => S.cache[S.tab];
+  const currentItems = () => currentData()?.items || [];
   const sendable = (i) => Boolean(i.phone);
   const bulkRows = (rows) => {
     if (S.f === "miss") return rows;
@@ -32,8 +51,19 @@
     return ready.length ? ready : rows;
   };
 
+  function filtersForTab() {
+    return isPayments() ? PAY_FILTERS : INV_FILTERS;
+  }
+
   function counts() {
-    const list = S.data.invoices;
+    const list = currentItems();
+    if (isPayments()) {
+      return {
+        all: list.length,
+        ready: list.filter(sendable).length,
+        miss: list.filter((i) => !i.phone).length,
+      };
+    }
     return {
       all: list.length,
       ready: list.filter(sendable).length,
@@ -45,40 +75,70 @@
 
   function visible() {
     const q = S.q.trim().toLowerCase();
-    return S.data.invoices.filter((i) => {
+    return currentItems().filter((i) => {
       if (S.f === "ready" && !sendable(i)) return false;
-      if (S.f === "over" && !i.overdue) return false;
-      if (S.f === "paid" && !i.paid) return false;
       if (S.f === "miss" && i.phone) return false;
+      if (!isPayments()) {
+        if (S.f === "over" && !i.overdue) return false;
+        if (S.f === "paid" && !i.paid) return false;
+      }
       if (!q) return true;
-      return [i.number, i.name, i.phone].join(" ").toLowerCase().includes(q);
+      const fields = isPayments()
+        ? [i.number, i.name, i.phone, i.reference, i.invoiceNumbers, i.mode]
+        : [i.number, i.name, i.phone];
+      return fields.join(" ").toLowerCase().includes(q);
     });
   }
 
+  function drawHeaderAndTabs() {
+    if (titleEl) titleEl.textContent = isPayments() ? "Payments Received" : "Unsent invoices";
+    if (subEl) {
+      subEl.textContent = isPayments()
+        ? "Payment receipts from Zoho Books that haven’t been sent on WhatsApp yet."
+        : "Invoices from Zoho Books that haven’t been sent on WhatsApp yet.";
+    }
+    const invN = S.cache.invoices?.items.length;
+    const payN = S.cache.payments?.items.length;
+    tabsEl.innerHTML = `
+      <button class="section-tab" type="button" role="tab" data-tab="invoices" aria-selected="${S.tab === "invoices"}">
+        ${icon("inbox")}Invoices${invN != null ? `<span class="n">${invN}</span>` : ""}
+      </button>
+      <button class="section-tab" type="button" role="tab" data-tab="payments" aria-selected="${S.tab === "payments"}">
+        ${icon("file")}Payments Received${payN != null ? `<span class="n">${payN}</span>` : ""}
+      </button>`;
+  }
+
   // ---- Skeleton / page shell ----
-  function skeletonRows(n = 7) {
-    const w = [60, 80, 50, 70, 55, 65, 40];
+  function skeletonRows(cols = 7, n = 7) {
+    const w = cols === 8 ? [60, 75, 55, 65, 50, 55, 55, 40] : [60, 80, 50, 70, 55, 65, 40];
     return Array.from({ length: n }, () => `<tr>${w.map((x) => `<td><span class="sk" style="width:${x}%"></span></td>`).join("")}</tr>`).join("");
   }
 
   function shell() {
+    const pay = isPayments();
+    const headCols = pay
+      ? `<th>Payment #</th><th>Resident</th><th>WhatsApp number</th><th>Mode</th><th class="num">Amount</th><th>Date</th><th></th>`
+      : `<th>Invoice</th><th>Resident</th><th>WhatsApp number</th><th class="num">Amount due</th><th>Due date</th><th></th>`;
+    const ph = pay ? "Search resident, payment #, invoice # or reference" : "Search resident, invoice or phone";
+    const cols = pay ? 8 : 7;
+
     content.innerHTML = `
       <div class="card">
         <div class="toolbar">
-          <div class="search">${icon("search")}<input id="q" type="search" placeholder="Search resident, invoice or phone" autocomplete="off"></div>
+          <div class="search">${icon("search")}<input id="q" type="search" placeholder="${ph}" autocomplete="off"></div>
           <button class="chip m-only" id="selall-chip" type="button" aria-pressed="false">Select all ready</button>
           <div class="chips" id="chips"></div>
         </div>
         <div class="tbl-wrap">
-          <table class="stack has-cb">
+          <table class="stack has-cb" data-cols="${cols}">
             <thead><tr>
-              <th class="cb"><input type="checkbox" id="all" aria-label="Select all sendable invoices"></th>
-              <th>Invoice</th><th>Resident</th><th>WhatsApp number</th><th class="num">Amount due</th><th>Due date</th><th></th>
+              <th class="cb"><input type="checkbox" id="all" aria-label="Select all sendable items"></th>
+              ${headCols}
             </tr></thead>
-            <tbody id="rows">${skeletonRows()}</tbody>
+            <tbody id="rows">${skeletonRows(cols)}</tbody>
           </table>
         </div>
-        <div class="tfoot"><span id="foot">Loading invoices from Zoho Books…</span><span>You can add or edit WhatsApp numbers in the send window</span></div>
+        <div class="tfoot"><span id="foot">Loading from Zoho Books…</span><span>You can add or edit WhatsApp numbers in the send window</span></div>
       </div>`;
     const q = document.getElementById("q");
     q.value = S.q;
@@ -99,12 +159,42 @@
     return `<span class="phone">${esc(i.phone)}</span>${landline}`;
   }
 
+  function rowHtml(i) {
+    const on = S.sel.has(i.id);
+    if (isPayments()) {
+      const meta = [i.invoiceNumbers, i.reference].filter(Boolean).join(" · ");
+      return `<tr class="${on ? "sel" : ""} ${i.phone ? "" : "nophone"}">
+        <td class="cb"><input type="checkbox" data-id="${esc(i.id)}" aria-label="Select payment ${esc(i.number)}" ${on ? "checked" : ""}></td>
+        <td class="inv">${esc(i.number)}${meta ? `<small>${esc(meta)}</small>` : ""}</td>
+        <td data-m="full"><b style="font-weight:500">${esc(i.name)}</b></td>
+        <td>${phoneCell(i)}</td>
+        <td>${esc(i.mode || "—")}</td>
+        <td class="num"><b>${esc(money(i.amount, i.currency))}</b></td>
+        <td class="nowrap">${esc(fmtDay(i.date))}</td>
+        <td data-m="hide"><a class="icon-btn" href="/api/payments/${esc(i.id)}/pdf" target="_blank" rel="noopener" title="Preview Receipt PDF" aria-label="Preview PDF of payment ${esc(i.number)}">${icon("eye")}</a></td>
+      </tr>`;
+    }
+    const tag = i.paid ? `<small>Paid</small>` : i.partiallyPaid ? `<small>Part paid</small>` : i.status === "draft" ? `<small>Draft</small>` : "";
+    return `<tr class="${on ? "sel" : ""} ${i.phone ? "" : "nophone"}">
+      <td class="cb"><input type="checkbox" data-id="${esc(i.id)}" aria-label="Select ${esc(i.number)}" ${on ? "checked" : ""}></td>
+      <td class="inv">${esc(i.number)}${tag}</td>
+      <td data-m="full"><b style="font-weight:500">${esc(i.name)}</b></td>
+      <td>${phoneCell(i)}</td>
+      <td class="num"><b>${esc(money(i.amount, i.currency))}</b></td>
+      <td class="nowrap ${i.overdue ? "overdue" : ""}">${esc(fmtDay(i.dueDate))}${i.overdue ? " · overdue" : ""}</td>
+      <td data-m="hide"><a class="icon-btn" href="/api/invoices/${esc(i.id)}/pdf" target="_blank" rel="noopener" title="Preview PDF" aria-label="Preview PDF of ${esc(i.number)}">${icon("eye")}</a></td>
+    </tr>`;
+  }
+
   function drawRows() {
+    const data = currentData();
+    if (!data) return;
     const rows = visible();
     const c = counts();
+    const cols = isPayments() ? 8 : 7;
 
-    document.getElementById("chips").innerHTML = FILTERS.map(
-      ([k, t]) => `<button class="chip" type="button" data-f="${k}" aria-pressed="${S.f === k}">${t}<span class="n">${c[k]}</span></button>`
+    document.getElementById("chips").innerHTML = filtersForTab().map(
+      ([k, t]) => `<button class="chip" type="button" data-f="${k}" aria-pressed="${S.f === k}">${t}<span class="n">${c[k] ?? 0}</span></button>`
     ).join("");
 
     const selectable = bulkRows(rows);
@@ -117,29 +207,16 @@
     chip.textContent = allOn ? "Clear selection" : "Select all ready";
 
     document.getElementById("rows").innerHTML = rows.length
-      ? rows
-          .map((i) => {
-            const on = S.sel.has(i.id);
-            const tag = i.paid ? `<small>Paid</small>` : i.partiallyPaid ? `<small>Part paid</small>` : i.status === "draft" ? `<small>Draft</small>` : "";
-            return `<tr class="${on ? "sel" : ""} ${i.phone ? "" : "nophone"}">
-              <td class="cb"><input type="checkbox" data-id="${esc(i.id)}" aria-label="Select ${esc(i.number)}" ${on ? "checked" : ""}></td>
-              <td class="inv">${esc(i.number)}${tag}</td>
-              <td data-m="full"><b style="font-weight:500">${esc(i.name)}</b></td>
-              <td>${phoneCell(i)}</td>
-              <td class="num"><b>${esc(money(i.amount, i.currency))}</b></td>
-              <td class="nowrap ${i.overdue ? "overdue" : ""}">${esc(fmtDay(i.dueDate))}${i.overdue ? " · overdue" : ""}</td>
-              <td data-m="hide"><a class="icon-btn" href="/api/invoices/${esc(i.id)}/pdf" target="_blank" rel="noopener" title="Preview PDF" aria-label="Preview PDF of ${esc(i.number)}">${icon("eye")}</a></td>
-            </tr>`;
-          })
-          .join("")
-      : `<tr><td colspan="7">${emptyBox("search", "No matches", "Try a different name, invoice number or phone number.")}</td></tr>`;
+      ? rows.map(rowHtml).join("")
+      : `<tr><td colspan="${cols}">${emptyBox("search", "No matches", "Try a different name, number, reference or phone number.")}</td></tr>`;
 
-    document.getElementById("foot").textContent = `Showing ${rows.length} of ${S.data.invoices.length}`;
+    document.getElementById("foot").textContent = `Showing ${rows.length} of ${data.items.length}`;
     drawSelbar();
   }
 
   function drawSelbar() {
-    const chosen = S.data ? S.data.invoices.filter((i) => S.sel.has(i.id)) : [];
+    const data = currentData();
+    const chosen = data ? data.items.filter((i) => S.sel.has(i.id)) : [];
     const n = chosen.length;
     const total = chosen.reduce((s, i) => s + i.amount, 0);
     selbar.classList.toggle("show", n > 0);
@@ -148,12 +225,17 @@
     const waOff = S.waStatus !== "connected";
     const test = S.sendCfg?.testMode;
     selbar.innerHTML = `
-      <div><b>${n} selected${test ? " · test" : ""}</b><small class="nowrap">${esc(money(total, S.data.currency || "LKR"))}</small></div>
+      <div><b>${n} selected${test ? " · test" : ""}</b><small class="nowrap">${esc(money(total, data.currency || "LKR"))}</small></div>
       <button class="btn ghost sm clr" type="button" data-act="clear">Clear</button>
       <button class="btn wa" type="button" data-act="send" ${waOff ? 'disabled title="Connect WhatsApp first"' : ""}>${icon("wa", "fill")}Send ${n} on WhatsApp</button>`;
   }
 
   function drawBanners() {
+    const data = currentData();
+    if (!data) {
+      banners.innerHTML = "";
+      return;
+    }
     const c = counts();
     let html = "";
     if (S.sendCfg?.testMode) {
@@ -166,14 +248,15 @@
     if (S.waStatus !== "connected") {
       html += errBanner(
         "WhatsApp is not connected",
-        "You can select invoices, but sending is paused until WhatsApp is linked.",
+        "You can select items, but sending is paused until WhatsApp is linked.",
         `<a class="btn primary sm" href="/settings">Connect WhatsApp</a>`
       );
     }
     if (c.miss) {
+      const noun = isPayments() ? "payment" : "invoice";
       html += warnBanner(
-        `${c.miss} invoice${c.miss === 1 ? "" : "s"} can’t be sent: no phone number`,
-        "Add a mobile number to these customers in Zoho Books, then sync again.",
+        `${c.miss} ${noun}${c.miss === 1 ? "" : "s"} ha${c.miss === 1 ? "s" : "ve"} no phone number in Zoho`,
+        "You can add a mobile number in Zoho Books or type a WhatsApp number when sending.",
         S.f === "miss" ? "" : `<button class="btn ghost sm" type="button" data-f="miss">Show them</button>`
       );
     }
@@ -181,77 +264,142 @@
   }
 
   function drawAll() {
-    synced.textContent = `Synced ${ago(S.data.syncedAt)}`;
+    drawHeaderAndTabs();
+    const data = currentData();
+    if (!data) {
+      const err = S.errors[S.tab];
+      if (err) drawError(err);
+      else {
+        synced.textContent = "";
+        banners.innerHTML = "";
+        shell();
+        drawSelbar();
+      }
+      return;
+    }
+
+    synced.textContent = `Synced ${ago(data.syncedAt)}`;
     syncBtn.disabled = false;
-    if (!S.data.invoices.length) {
+    if (!data.items.length) {
       banners.innerHTML = "";
+      const emptyTitle = isPayments() ? "Every payment receipt has been sent" : "Every invoice has been sent";
+      const emptySub = isPayments()
+        ? "There are no received payments in Zoho Books waiting for WhatsApp. New payments appear here after the next sync."
+        : "There are no invoices in Zoho Books waiting for WhatsApp. New invoices appear here after the next sync.";
       content.innerHTML = `<div class="card">${emptyBox(
         "check",
-        "Every invoice has been sent",
-        "There are no open invoices in Zoho Books waiting for WhatsApp. New invoices appear here after the next sync.",
+        emptyTitle,
+        emptySub,
         `<button class="btn ghost" type="button" data-act="sync">${icon("refresh")}Sync from Zoho</button>`
       )}</div>`;
       drawSelbar();
       return;
     }
-    if (!document.getElementById("rows")) shell();
+    const wantCols = isPayments() ? "8" : "7";
+    const tbl = content.querySelector("table[data-cols]");
+    if (!tbl || tbl.dataset.cols !== wantCols) shell();
     drawBanners();
     drawRows();
   }
 
   function drawError(data) {
+    drawHeaderAndTabs();
     synced.textContent = "";
     syncBtn.disabled = data?.code === "not_connected";
     banners.innerHTML = "";
+    drawSelbar();
     if (data?.code === "not_connected") {
       content.innerHTML = `<div class="card">${emptyBox(
         "book",
         "Connect Zoho Books first",
-        "The portal reads unpaid invoices and resident phone numbers from Zoho Books.",
+        "The portal reads invoices, payments received, and resident phone numbers from Zoho Books.",
         `<a class="btn primary" href="/settings">${icon("plug")}Go to settings</a>`
       )}</div>`;
       return;
     }
+    if (data?.code === "permission") {
+      content.innerHTML =
+        errBanner(
+          "Zoho Books permission update needed",
+          data.error || "Reconnect Zoho Books in Settings to grant access to Payments Received.",
+          `<a class="btn primary sm" href="/settings">${icon("plug")}Reconnect Zoho in Settings</a>`
+        ) + `<div class="card">${emptyBox("lock", "Permission needed", "Disconnect and Reconnect Zoho Books in Settings once so the portal can read Payments Received.")}</div>`;
+      return;
+    }
     const expired = data?.code === "expired";
+    const what = isPayments() ? "payments" : "invoices";
     content.innerHTML =
       errBanner(
-        expired ? "Zoho Books sign-in has expired" : "Couldn’t load invoices from Zoho Books",
+        expired ? "Zoho Books sign-in has expired" : `Couldn’t load ${what} from Zoho Books`,
         expired ? "Reconnect Zoho Books in Settings, then try again." : data?.error || "The portal server didn’t respond.",
         `<button class="btn ghost sm" type="button" data-act="sync">Try again</button>${
           expired ? `<a class="btn primary sm" href="/settings">Reconnect Zoho</a>` : ""
         }`
-      ) + `<div class="card">${emptyBox("inbox", "No invoices to show", "The list will appear once Zoho Books responds.")}</div>`;
+      ) + `<div class="card">${emptyBox("inbox", `No ${what} to show`, "The list will appear once Zoho Books responds.")}</div>`;
   }
 
-  async function load(refresh = false) {
-    const { ok, data } = await api(`/api/invoices/unsent${refresh ? "?refresh=1" : ""}`);
+  async function load(refresh = false, tab = S.tab) {
+    const endpoint = tab === "payments" ? "/api/payments/unsent" : "/api/invoices/unsent";
+    const { ok, data } = await api(`${endpoint}${refresh ? "?refresh=1" : ""}`);
     if (!ok) {
-      S.data = null;
-      drawError(data);
+      S.cache[tab] = null;
+      S.errors[tab] = data;
+      if (S.tab === tab) drawError(data);
       return null;
     }
-    S.data = data;
-    // Drop selections for invoices that are gone (paid / sent elsewhere)
-    const ids = new Set(data.invoices.map((i) => i.id));
-    for (const id of S.sel) if (!ids.has(id)) S.sel.delete(id);
-    drawAll();
-    document.querySelector("app-navbar")?.setAttribute("unsent", data.invoices.length || "");
-    return data;
+    const items = tab === "payments" ? data.payments : data.invoices;
+    const normalized = { syncedAt: data.syncedAt, currency: data.currency, items };
+    S.cache[tab] = normalized;
+    S.errors[tab] = null;
+    // Drop selections for items that are gone
+    if (S.tab === tab) {
+      const ids = new Set(items.map((i) => i.id));
+      for (const id of S.sel) if (!ids.has(id)) S.sel.delete(id);
+      drawAll();
+    } else {
+      drawHeaderAndTabs();
+    }
+    if (tab === "invoices") {
+      document.querySelector("app-navbar")?.setAttribute("unsent", items.length || "");
+    }
+    return normalized;
   }
 
   async function sync(button) {
-    const data = await busy(button, "Syncing…", () => load(true));
-    if (data) toast(`Synced with Zoho Books: ${data.invoices.length} unsent invoice${data.invoices.length === 1 ? "" : "s"}`);
+    const data = await busy(button, "Syncing…", () => load(true, S.tab));
+    if (data) {
+      const noun = isPayments() ? "unsent payment" : "unsent invoice";
+      toast(`Synced with Zoho Books: ${data.items.length} ${noun}${data.items.length === 1 ? "" : "s"}`);
+    }
+  }
+
+  function switchTab(nextTab) {
+    if (nextTab === S.tab) return;
+    S.tab = nextTab;
+    S.q = "";
+    S.f = "all";
+    S.sel.clear();
+    history.replaceState(null, "", S.tab === "payments" ? "/unsent?tab=payments" : "/unsent");
+    drawAll();
+    if (!currentData()) load(false, S.tab);
   }
 
   // ---- Events ----
   syncBtn.addEventListener("click", () => sync(syncBtn));
 
+  tabsEl.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-tab]");
+    if (btn) switchTab(btn.dataset.tab);
+  });
+
   document.addEventListener("click", (e) => {
     const f = e.target.closest("[data-f]");
-    if (f && S.data) {
+    if (f && currentData()) {
       S.f = f.dataset.f;
-      history.replaceState(null, "", S.f === "all" ? "/unsent" : `/unsent?filter=${S.f}`);
+      const base = S.tab === "payments" ? "tab=payments" : "";
+      const flt = S.f === "all" ? "" : `filter=${S.f}`;
+      const qs = [base, flt].filter(Boolean).join("&");
+      history.replaceState(null, "", qs ? `/unsent?${qs}` : "/unsent");
       drawBanners();
       drawRows();
       return;
@@ -263,16 +411,16 @@
       S.sel.clear();
       drawRows();
     }
-    if (a.dataset.act === "send" && S.data) {
-      const list = S.data.invoices.filter((i) => S.sel.has(i.id));
+    if (a.dataset.act === "send" && currentData()) {
+      const list = currentItems().filter((i) => S.sel.has(i.id));
       if (!list.length) return;
-      window.Sender.send(list, { onDone: afterSend });
+      window.Sender.send(list, { docType: isPayments() ? "payment" : "invoice", onDone: afterSend });
     }
   });
 
   document.addEventListener("change", (e) => {
     const t = e.target;
-    if (!S.data) return;
+    if (!currentData()) return;
     if (t.id === "all") {
       bulkRows(visible()).forEach((i) => (t.checked ? S.sel.add(i.id) : S.sel.delete(i.id)));
       drawRows();
@@ -283,48 +431,52 @@
   });
 
   content.addEventListener("click", (e) => {
-    if (e.target.id !== "selall-chip" || !S.data) return;
+    if (e.target.id !== "selall-chip" || !currentData()) return;
     const ready = bulkRows(visible());
     const allOn = ready.every((i) => S.sel.has(i.id));
     ready.forEach((i) => (allOn ? S.sel.delete(i.id) : S.sel.add(i.id)));
     drawRows();
   });
 
-  // After a batch: sent invoices drop out of the list (the server excludes them)
+  // After a batch: sent items drop out of the list (the server excludes them)
   function afterSend() {
     S.sel.clear();
-    load();
+    load(false, S.tab);
   }
 
-  // ---- Deep link from Zoho Books: /unsent?invoice=<invoice id or number> ----
-  // Opens the send window for that invoice straight away.
-  const linked = new URLSearchParams(location.search).get("invoice");
-  async function openLinked(initial) {
-    history.replaceState(null, "", "/unsent");
-    const find = (d) => d?.invoices.find((i) => i.id === linked || i.number === linked);
-    let inv = find(initial);
-    if (!inv) {
-      const res = await api(`/api/invoices/${encodeURIComponent(linked)}`);
-      if (res.ok) inv = res.data;
+  // ---- Deep links from Zoho Books: /unsent?invoice=<id|number> or /unsent?payment=<id|number> ----
+  async function openLinked(initial, key, tab) {
+    const isPay = tab === "payments";
+    history.replaceState(null, "", isPay ? "/unsent?tab=payments" : "/unsent");
+    const find = (d) => d?.items.find((i) => i.id === key || i.number === key);
+    let item = find(initial);
+    if (!item) {
+      const res = await api(`${isPay ? "/api/payments/" : "/api/invoices/"}${encodeURIComponent(key)}`);
+      if (res.ok) item = res.data;
     }
-    if (!inv) return toast(`Invoice ${linked} was not found in Zoho Books.`);
-    if (S.data?.invoices.some((i) => i.id === inv.id)) {
-      S.q = inv.number;
+    if (!item) return toast(`${isPay ? "Payment" : "Invoice"} ${key} was not found in Zoho Books.`);
+    if (currentItems().some((i) => i.id === item.id)) {
+      S.q = item.number;
       const q = document.getElementById("q");
       if (q) q.value = S.q;
       S.f = "all";
-      S.sel = new Set([inv.id]);
+      S.sel = new Set([item.id]);
       drawRows();
     }
     if (S.waStatus !== "connected") return toast("WhatsApp is not connected. Connect it in Settings first.");
-    window.Sender.send([inv], { resend: Boolean(inv.alreadySent), onDone: afterSend });
+    window.Sender.send([item], {
+      docType: isPay ? "payment" : "invoice",
+      resend: Boolean(item.alreadySent),
+      onDone: afterSend,
+    });
   }
 
   // ---- Start ----
+  drawHeaderAndTabs();
   shell();
   const startCfg = window.Sender.resumeIfRunning(afterSend).then((cfg) => {
     S.sendCfg = cfg;
-    if (S.data) {
+    if (currentData()) {
       drawBanners();
       drawSelbar();
     }
@@ -332,12 +484,13 @@
   const startWa = api("/api/whatsapp/status")
     .then(({ data }) => {
       S.waStatus = data.status;
-      if (S.data) {
+      if (currentData()) {
         drawBanners();
         drawSelbar();
       }
     })
     .catch(() => {});
-  const startLoad = load();
-  if (linked) Promise.all([startCfg, startWa, startLoad]).then(([, , data]) => data && openLinked(data));
+  const startLoad = load(false, S.tab);
+  if (linkedPay) Promise.all([startCfg, startWa, startLoad]).then(([, , data]) => data && openLinked(data, linkedPay, "payments"));
+  else if (linkedInv) Promise.all([startCfg, startWa, startLoad]).then(([, , data]) => data && openLinked(data, linkedInv, "invoices"));
 })();

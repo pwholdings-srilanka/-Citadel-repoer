@@ -58,6 +58,7 @@ test('zoho authUrl requests ZohoBooks.invoices.UPDATE scope for template assignm
   const scopes = (url.searchParams.get('scope') || '').split(',');
   assert.ok(scopes.includes('ZohoBooks.invoices.READ'));
   assert.ok(scopes.includes('ZohoBooks.invoices.UPDATE'));
+  assert.ok(scopes.includes('ZohoBooks.customerpayments.READ'));
   assert.ok(scopes.includes('ZohoBooks.contacts.READ'));
   assert.ok(scopes.includes('ZohoBooks.settings.READ'));
 });

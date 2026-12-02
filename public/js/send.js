@@ -49,7 +49,11 @@
 
   // ---- Confirm ----
   // list: [{ id, number, name, phone, amount, currency }]
-  function confirm(list, cfg, { resend = false } = {}) {
+  function confirm(list, cfg, { resend = false, docType = "invoice" } = {}) {
+    const isPayment = docType === "payment";
+    const noun = isPayment ? "payment receipt" : "invoice";
+    const pdfHref = (id) => (isPayment ? `/api/payments/${esc(id)}/pdf` : `/api/invoices/${esc(id)}/pdf`);
+    const fileLabel = isPayment ? `Receipt-${list[0].number}.pdf` : `${list[0].number}.pdf`;
     return new Promise(async (resolve) => {
       const total = list.reduce((s, i) => s + (i.amount || 0), 0);
       const currency = list[0]?.currency || "LKR";
@@ -58,8 +62,8 @@
 
       open(`
         <div class="modal-h">
-          <div><h2 style="font-size:20px">${resend ? "Resend" : "Send"} ${n} invoice${n === 1 ? "" : "s"} on WhatsApp?</h2>
-          <p>Each resident gets the invoice PDF and the message below. Total ${esc(money(total, currency))}.</p></div>
+          <div><h2 style="font-size:20px">${resend ? "Resend" : "Send"} ${n} ${noun}${n === 1 ? "" : "s"} on WhatsApp?</h2>
+          <p>Each resident gets the ${noun} PDF and the message below. Total ${esc(money(total, currency))}.</p></div>
           <button class="icon-btn" data-x aria-label="Close">${icon("x")}</button>
         </div>
         <div class="modal-b">
@@ -78,7 +82,7 @@
             <div>
               <p class="label tall">Preview for ${esc(list[0].name)}</p>
               <div class="wa-prev"><div class="bubble">
-                <div class="doc"><span class="pdf">PDF</span><div><b style="font-size:13px">${esc(list[0].number)}.pdf</b><small>Invoice from Zoho Books</small></div></div>
+                <div class="doc"><span class="pdf">PDF</span><div><b style="font-size:13px">${esc(fileLabel)}</b><small>${isPayment ? "Payment receipt" : "Invoice"} from Zoho Books</small></div></div>
                 <p class="text" id="send-prev"><span class="sk" style="width:80%"></span></p>
                 <div class="meta">${esc(new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }))}</div>
               </div></div>
@@ -94,7 +98,7 @@
                 <div class="rcpt-main">
                   <div class="rcpt-head">
                     <b style="font-weight:500">${esc(i.name)}</b>
-                    <small>${esc(i.number)}${i.paid ? " · Paid" : ""}</small>
+                    <small>${esc(isPayment ? `Receipt #${i.number}` : i.number)}${!isPayment && i.paid ? " · Paid" : ""}${isPayment && i.mode ? ` · ${esc(i.mode)}` : ""}</small>
                   </div>
                   <div class="rcpt-phone">
                     <input type="tel" class="phone-in" data-phone-in="${esc(i.id)}" value="${esc(i.phone || "")}" placeholder="Enter WhatsApp number (e.g. 0771234567)" autocomplete="off" aria-label="WhatsApp number for ${esc(i.name)}">
@@ -104,7 +108,7 @@
                   <div class="wa-chk" data-phone-status="${esc(i.id)}"></div>
                 </div>
                 <span class="rcpt-actions">
-                  <a class="btn ghost sm" href="/api/invoices/${esc(i.id)}/pdf" target="_blank" rel="noopener" title="Preview the invoice PDF">${icon("eye")}View invoice</a>
+                  <a class="btn ghost sm" href="${pdfHref(i.id)}" target="_blank" rel="noopener" title="Preview the ${noun} PDF">${icon("eye")}View ${isPayment ? "receipt" : "invoice"}</a>
                   <span class="num">${esc(money(i.amount, i.currency))}</span>
                 </span>
               </div>`
@@ -114,7 +118,7 @@
         <div class="modal-f">
           <span class="note">${icon("clock")} Sent one at a time, ${cfg.delayMin}–${cfg.delayMax} seconds apart, to keep your WhatsApp number safe.</span>
           <button class="btn ghost" data-x>Cancel</button>
-          <button class="btn wa" data-go data-focus ${cfg.testMode && !cfg.testPhone ? "disabled" : ""}>${icon("wa", "fill")}${resend ? "Resend" : "Send"} ${n} invoice${n === 1 ? "" : "s"}</button>
+          <button class="btn wa" data-go data-focus ${cfg.testMode && !cfg.testPhone ? "disabled" : ""}>${icon("wa", "fill")}${resend ? "Resend" : "Send"} ${n} ${isPayment ? "receipt" : "invoice"}${n === 1 ? "" : "s"}</button>
         </div>`);
 
       const goBtn = modal.querySelector("[data-go]");
@@ -342,7 +346,7 @@
         const my = ++seq;
         const firstSt = phoneState.get(list[0].id);
         const phone = firstSt?.normalized || firstSt?.value?.trim() || null;
-        const { ok, data } = await api("/api/send/preview", { method: "POST", body: { invoiceId: list[0].id, text, phone } });
+        const { ok, data } = await api("/api/send/preview", { method: "POST", body: { invoiceId: list[0].id, text, phone, docType } });
         if (my !== seq || !modal.contains(prevEl)) return null; // a newer request won, or the window changed
         if (ok) prevEl.textContent = data.text;
         return { ok, data };
@@ -414,19 +418,21 @@
   function drawProgress(s, cfg) {
     const fin = !s.running;
     locked = !fin;
+    const type = s.docType || cfg?.docType || "invoice";
+    const noun = type === "payment" ? "receipt" : "invoice";
     const current = Math.min(s.done + 1, s.total);
     let title;
-    if (!fin) title = s.stopping ? "Stopping after the current invoice…" : `Sending ${current} of ${s.total}…`;
+    if (!fin) title = s.stopping ? `Stopping after the current ${noun}…` : `Sending ${current} of ${s.total}…`;
     else if (!s.total) title = "Stopped before sending";
     else if (s.failed && s.ok) title = `${s.ok} sent, ${s.failed} failed`;
     else if (s.failed) title = `${s.failed} failed`;
-    else title = `All ${s.ok} invoice${s.ok === 1 ? "" : "s"} sent`;
+    else title = `All ${s.ok} ${noun}${s.ok === 1 ? "" : "s"} sent`;
 
     const failedIds = s.items.filter((i) => i.status === "failed").map((i) => i.invoiceId);
     modal.className = "modal";
     modal.innerHTML = `
       <div class="modal-h"><div><h2 style="font-size:20px">${esc(title)}</h2>
-        <p>${fin ? (s.stopped ? "Stopped. Invoices that weren’t attempted are still in the Unsent list." : "Delivery ticks keep updating on the Sent invoices page.") : "Keep this window open until sending finishes."}</p></div></div>
+        <p>${fin ? (s.stopped ? `Stopped. ${type === "payment" ? "Payments" : "Invoices"} that weren’t attempted are still in the list.` : "Delivery ticks keep updating on the Sent invoices page.") : "Keep this window open until sending finishes."}</p></div></div>
       <div class="modal-b">
         ${s.testMode ? testBanner({ testMode: true, testPhone: cfg?.testPhone }) : ""}
         <div class="progress"><b style="width:${s.total ? (s.done / s.total) * 100 : 100}%"></b></div>
@@ -444,7 +450,7 @@
       <div class="modal-f">${
         fin
           ? `${failedIds.length ? `<button class="btn ghost" data-retry>${icon("refresh")}Retry ${failedIds.length} failed</button>` : ""}
-             <a class="btn ghost" href="/sent">View sent invoices</a>
+             <a class="btn ghost" href="/sent">View sent history</a>
              <button class="btn primary" data-done data-focus>Done</button>`
           : `<span class="note">${s.ok} sent so far</span>
              <button class="btn ghost" data-stop ${s.stopping ? "disabled" : ""}>Stop after current</button>`
@@ -459,7 +465,7 @@
       e.target.disabled = true;
       const res = await api("/api/send", {
         method: "POST",
-        body: { invoiceIds: failedIds, resend: true, text: cfg?.text || null, phoneOverrides: cfg?.phoneOverrides || null },
+        body: { invoiceIds: failedIds, resend: true, text: cfg?.text || null, phoneOverrides: cfg?.phoneOverrides || null, docType: type },
       });
       if (!res.ok) {
         toast(res.data.error || "Couldn’t retry");
@@ -482,7 +488,8 @@
       drawProgress(s, cfg);
       if (!s.running) {
         es.close();
-        toast(s.failed ? `${s.ok} sent, ${s.failed} failed` : `${s.ok} invoice${s.ok === 1 ? "" : "s"} sent`);
+        const noun = (s.docType || cfg?.docType) === "payment" ? "receipt" : "invoice";
+        toast(s.failed ? `${s.ok} sent, ${s.failed} failed` : `${s.ok} ${noun}${s.ok === 1 ? "" : "s"} sent`);
       }
     };
     es.onerror = async () => {
@@ -495,14 +502,15 @@
   }
 
   // Full flow: config -> confirm -> start -> progress. Returns when the window closes.
-  async function send(list, { resend = false, onDone } = {}) {
+  async function send(list, { resend = false, docType = "invoice", onDone } = {}) {
+    const type = docType === "payment" ? "payment" : "invoice";
     const { ok, data: cfg } = await api("/api/send/config");
     if (!ok) return toast("Couldn’t reach the portal server");
     if (cfg.activeJob) {
       toast("A batch is already sending. Showing its progress.");
       return follow(cfg.activeJob, cfg, onDone);
     }
-    const choice = await confirm(list, cfg, { resend });
+    const choice = await confirm(list, cfg, { resend, docType: type });
     if (!choice) return;
     const btn = modal.querySelector("[data-go]");
     if (btn) {
@@ -510,14 +518,16 @@
       btn.innerHTML = '<span class="spin"></span>Starting…';
     }
     if (choice.saveDefault) {
-      const saved = await api("/api/template", { method: "PUT", body: { text: choice.text } });
+      const tplUrl = type === "payment" ? "/api/template/payment" : "/api/template";
+      const saved = await api(tplUrl, { method: "PUT", body: { text: choice.text } });
       if (!saved.ok) toast(saved.data.error || "Couldn’t save the default message. Sending with your edit anyway.");
     }
+    cfg.docType = type;
     cfg.text = choice.text; // reused if failed ones are retried
     cfg.phoneOverrides = choice.phoneOverrides;
     const res = await api("/api/send", {
       method: "POST",
-      body: { invoiceIds: list.map((i) => i.id), resend, text: choice.text, phoneOverrides: choice.phoneOverrides },
+      body: { invoiceIds: list.map((i) => i.id), resend, text: choice.text, phoneOverrides: choice.phoneOverrides, docType: type },
     });
     if (!res.ok) {
       close();
