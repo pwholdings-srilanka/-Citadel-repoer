@@ -230,3 +230,14 @@ test('sender.preview and sender.start support docType payment with phoneOverride
     history.getJob = origGetJob;
   }
 });
+
+test('history.listSends supports docType filter and returns typeCounts safely', () => {
+  const payRes = history.listSends({ docType: 'payment' });
+  assert.ok(Array.isArray(payRes.rows));
+  assert.deepEqual(payRes.counts, { all: 0, delivered: 0, failed: 0 });
+  assert.deepEqual(payRes.typeCounts, { invoice: 0, payment: 0 });
+
+  const invRes = history.listSends({ docType: 'invoice' });
+  assert.ok(Array.isArray(invRes.rows));
+  assert.deepEqual(invRes.typeCounts, { invoice: 0, payment: 0 });
+});

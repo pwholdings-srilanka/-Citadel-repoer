@@ -522,12 +522,14 @@ const RANGES = {
 app.get('/api/sent', (req, res) => {
   const range = RANGES[req.query.range] ? req.query.range : '7d';
   const since = RANGES[range]();
+  const docType = ['invoice', 'payment'].includes(req.query.type) ? req.query.type : 'all';
   res.json({
     range,
     ...history.listSends({
       search: String(req.query.search || '').slice(0, 100),
       status: ['all', 'delivered', 'failed'].includes(req.query.status) ? req.query.status : 'all',
       since: since ? since.toISOString() : null,
+      docType,
     }),
   });
 });

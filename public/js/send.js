@@ -450,7 +450,7 @@
       <div class="modal-f">${
         fin
           ? `${failedIds.length ? `<button class="btn ghost" data-retry>${icon("refresh")}Retry ${failedIds.length} failed</button>` : ""}
-             <a class="btn ghost" href="/sent">View sent history</a>
+             <a class="btn ghost" href="${type === "payment" ? "/sent?tab=payments" : "/sent"}">View sent ${type === "payment" ? "receipts" : "invoices"}</a>
              <button class="btn primary" data-done data-focus>Done</button>`
           : `<span class="note">${s.ok} sent so far</span>
              <button class="btn ghost" data-stop ${s.stopping ? "disabled" : ""}>Stop after current</button>`

@@ -1,12 +1,17 @@
-// Sent invoices: real send history from the portal database.
+// Sent invoices & Payments Received: real send history from the portal database.
 
 (() => {
   const { icon, esc, money, fmtTime, emptyBox, errBanner, warnBanner, api } = window.UI;
   const content = document.getElementById("content");
   const banners = document.getElementById("banners");
+  const tabsEl = document.getElementById("section-tabs");
+  const titleEl = document.getElementById("page-title");
+  const subEl = document.getElementById("page-sub");
+  const moreBtn = document.getElementById("send-more-btn");
 
   const params = new URLSearchParams(location.search);
   const S = {
+    tab: params.get("tab") === "payments" ? "payments" : "invoices",
     search: "",
     status: ["all", "delivered", "failed"].includes(params.get("status")) ? params.get("status") : "all",
     range: "7d",
@@ -24,6 +29,36 @@
     queued: `<span class="pill neutral">${icon("clock")}Queued</span>`,
   };
 
+  const isPayments = () => S.tab === "payments";
+  const docType = () => (isPayments() ? "payment" : "invoice");
+
+  function syncUrl() {
+    const qs = new URLSearchParams();
+    if (isPayments()) qs.set("tab", "payments");
+    if (S.status !== "all") qs.set("status", S.status);
+    const str = qs.toString();
+    history.replaceState(null, "", str ? `/sent?${str}` : "/sent");
+  }
+
+  function drawHeaderAndTabs() {
+    if (titleEl) titleEl.textContent = isPayments() ? "Sent payment receipts" : "Sent invoices";
+    if (subEl) {
+      subEl.textContent = isPayments()
+        ? "Every payment receipt sent from this portal, newest first."
+        : "Every invoice sent from this portal, newest first.";
+    }
+    if (moreBtn) moreBtn.href = isPayments() ? "/unsent?tab=payments" : "/unsent";
+
+    const tc = S.data?.typeCounts;
+    tabsEl.innerHTML = `
+      <button class="section-tab" type="button" role="tab" data-tab="invoices" aria-selected="${S.tab === "invoices"}">
+        ${icon("inbox")}Invoices${tc ? `<span class="n">${tc.invoice}</span>` : ""}
+      </button>
+      <button class="section-tab" type="button" role="tab" data-tab="payments" aria-selected="${S.tab === "payments"}">
+        ${icon("file")}Payments Received${tc ? `<span class="n">${tc.payment}</span>` : ""}
+      </button>`;
+  }
+
   function when(iso) {
     const d = new Date(iso);
     const today = new Date();
@@ -36,22 +71,24 @@
   }
 
   function shell() {
+    const pay = isPayments();
     content.innerHTML = `
       <div class="card">
         <div class="toolbar">
-          <div class="search">${icon("search")}<input id="sq" type="search" placeholder="Search resident, invoice or phone" autocomplete="off"></div>
+          <div class="search">${icon("search")}<input id="sq" type="search" placeholder="${pay ? "Search resident, payment # or phone" : "Search resident, invoice or phone"}" autocomplete="off"></div>
           <div class="chips" id="chips"></div>
           <select class="sel" id="range" aria-label="Date range">${RANGES.map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</select>
         </div>
         <div class="tbl-wrap">
           <table class="stack">
-            <thead><tr><th>Sent</th><th>Invoice</th><th>Resident</th><th>WhatsApp number</th><th class="num">Amount</th><th>Status</th><th></th></tr></thead>
+            <thead><tr><th>Sent</th><th id="col-doc">${pay ? "Payment #" : "Invoice"}</th><th>Resident</th><th>WhatsApp number</th><th class="num">Amount</th><th>Status</th><th></th></tr></thead>
             <tbody id="rows"><tr><td colspan="7"><span class="sk" style="width:60%"></span></td></tr></tbody>
           </table>
         </div>
         <div class="tfoot"><span id="foot">Loading…</span><span>Delivered = WhatsApp shows two ticks on the resident’s phone</span></div>
       </div>`;
     const sq = document.getElementById("sq");
+    sq.value = S.search;
     let t;
     sq.addEventListener("input", () => {
       clearTimeout(t);
@@ -69,14 +106,21 @@
   }
 
   function draw() {
+    drawHeaderAndTabs();
+    const sq = document.getElementById("sq");
+    const colDoc = document.getElementById("col-doc");
+    if (sq) sq.placeholder = isPayments() ? "Search resident, payment # or phone" : "Search resident, invoice or phone";
+    if (colDoc) colDoc.textContent = isPayments() ? "Payment #" : "Invoice";
+
     const { rows, counts } = S.data;
     document.getElementById("chips").innerHTML = [["all", "All"], ["delivered", "Delivered"], ["failed", "Failed"]]
       .map(([k, t]) => `<button class="chip" type="button" data-sf="${k}" aria-pressed="${S.status === k}">${t}<span class="n">${counts[k]}</span></button>`)
       .join("");
 
+    const noun = isPayments() ? "payment receipt" : "invoice";
     banners.innerHTML = counts.failed
       ? warnBanner(
-          `${counts.failed} invoice${counts.failed === 1 ? "" : "s"} failed to send`,
+          `${counts.failed} ${noun}${counts.failed === 1 ? "" : "s"} failed to send`,
           "Check the reason on each row, fix it in Zoho or WhatsApp, then resend.",
           `${S.status === "failed" ? "" : `<button class="btn ghost sm" type="button" data-sf="failed">Show failed</button>`}
            <button class="btn primary sm" type="button" data-act="resendall">Resend failed</button>`
@@ -105,9 +149,11 @@
             ? emptyBox("search", "No matches", "Try a different search, status or date range.")
             : emptyBox(
                 "sent",
-                "Nothing sent yet",
-                "Invoices you send from the Unsent page will be listed here with the time they were sent and their delivery status.",
-                `<a class="btn primary" href="/unsent">${icon("inbox")}Go to unsent invoices</a>`
+                isPayments() ? "No payment receipts sent yet" : "Nothing sent yet",
+                isPayments()
+                  ? "Payment receipts you send from the Payments Received section will appear here with their delivery status."
+                  : "Invoices you send from the Unsent page will be listed here with the time they were sent and their delivery status.",
+                `<a class="btn primary" href="${isPayments() ? "/unsent?tab=payments" : "/unsent"}">${icon("inbox")}Go to ${isPayments() ? "payments received" : "unsent invoices"}</a>`
               )
         }</td></tr>`;
 
@@ -115,7 +161,7 @@
   }
 
   async function load() {
-    const qs = new URLSearchParams({ search: S.search, status: S.status, range: S.range });
+    const qs = new URLSearchParams({ search: S.search, status: S.status, range: S.range, type: docType() });
     const { ok, data } = await api(`/api/sent?${qs}`);
     if (!ok) {
       banners.innerHTML = errBanner("Couldn’t load the sent history", "The portal server didn’t respond.", `<button class="btn ghost sm" type="button" data-act="retry">Try again</button>`);
@@ -136,11 +182,21 @@
     docType: r.doc_type || "invoice",
   });
 
+  tabsEl.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-tab]");
+    if (!btn || btn.dataset.tab === S.tab) return;
+    S.tab = btn.dataset.tab;
+    S.status = "all";
+    syncUrl();
+    drawHeaderAndTabs();
+    load();
+  });
+
   document.addEventListener("click", async (e) => {
     const sf = e.target.closest("[data-sf]");
     if (sf) {
       S.status = sf.dataset.sf;
-      history.replaceState(null, "", S.status === "all" ? "/sent" : `/sent?status=${S.status}`);
+      syncUrl();
       load();
     }
     if (e.target.closest('[data-act="retry"]')) load();
@@ -152,29 +208,22 @@
     }
 
     if (e.target.closest('[data-act="resendall"]')) {
-      // Failed items (all dates), skipping any that were later sent successfully
-      const res = await api(`/api/sent?${new URLSearchParams({ status: "all", range: "all" })}`);
+      const type = docType();
+      const res = await api(`/api/sent?${new URLSearchParams({ status: "all", range: "all", type })}`);
       if (!res.ok) return;
-      const okKeys = new Set(
-        res.data.rows
-          .filter((r) => ["sent", "delivered", "read"].includes(r.status) && !r.test_mode)
-          .map((r) => `${r.doc_type || "invoice"}:${r.invoice_id}`)
+      const okIds = new Set(
+        res.data.rows.filter((r) => ["sent", "delivered", "read"].includes(r.status) && !r.test_mode).map((r) => r.invoice_id)
       );
       const seen = new Set();
-      const allFailed = res.data.rows
-        .filter((r) => {
-          const k = `${r.doc_type || "invoice"}:${r.invoice_id}`;
-          return r.status === "failed" && !okKeys.has(k) && !seen.has(k) && seen.add(k);
-        })
+      const list = res.data.rows
+        .filter((r) => r.status === "failed" && !okIds.has(r.invoice_id) && !seen.has(r.invoice_id) && seen.add(r.invoice_id))
         .map(toItem);
-      if (!allFailed.length) return window.UI.toast("Every failed item has since been sent");
-      const firstType = allFailed[0].docType;
-      const sameType = allFailed.filter((i) => i.docType === firstType);
-      window.Sender.send(sameType, { resend: true, docType: firstType, onDone: load });
+      if (!list.length) return window.UI.toast(`Every failed ${isPayments() ? "payment receipt" : "invoice"} has since been sent`);
+      window.Sender.send(list, { resend: true, docType: type, onDone: load });
     }
   });
 
+  drawHeaderAndTabs();
   shell();
   load();
-  window.Sender.resumeIfRunning(load);
 })();
