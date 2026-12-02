@@ -72,8 +72,8 @@ const q = {
     WHERE wa_message_id = @wa_message_id
       AND (status = 'sent' OR (status = 'delivered' AND @status = 'read'))`),
   // Invoices and payments that were successfully sent at least once (excludes test-mode sends)
-  sentInvoiceIds: db.prepare(`SELECT DISTINCT invoice_id FROM sends WHERE status IN ('sent', 'delivered', 'read') AND test_mode = 0 AND doc_type = 'invoice'`),
-  sentPaymentIds: db.prepare(`SELECT DISTINCT invoice_id FROM sends WHERE status IN ('sent', 'delivered', 'read') AND test_mode = 0 AND doc_type = 'payment'`),
+  sentInvoiceIds: db.prepare(`SELECT DISTINCT invoice_id FROM sends WHERE status IN ('sent', 'delivered', 'read') AND test_mode = 0 AND COALESCE(doc_type, 'invoice') = 'invoice'`),
+  sentPaymentIds: db.prepare(`SELECT DISTINCT invoice_id FROM sends WHERE status IN ('sent', 'delivered', 'read') AND test_mode = 0 AND COALESCE(doc_type, 'invoice') = 'payment'`),
 };
 
 const createJob = (id, total, testMode = false) => q.createJob.run(id, total, testMode ? 1 : 0);
@@ -111,43 +111,46 @@ function listSends({ search = '', status = 'all', since = null, docType = 'all',
   const where = [];
   const countWhere = [];
   const typeWhere = [];
-  const params = {};
+  const rowParams = { limit, offset };
+  const countParams = {};
+  const typeParams = {};
   if (search) {
     where.push('(invoice_number LIKE @s OR customer_name LIKE @s OR phone LIKE @s)');
-    params.s = `%${search}%`;
+    rowParams.s = `%${search}%`;
   }
   if (status === 'failed') where.push("status = 'failed'");
   else if (status === 'delivered') where.push("status IN ('sent', 'delivered', 'read')");
   if (docType === 'invoice' || docType === 'payment') {
-    where.push('doc_type = @docType');
-    countWhere.push('doc_type = @docType');
-    params.docType = docType;
+    where.push("COALESCE(doc_type, 'invoice') = @docType");
+    countWhere.push("COALESCE(doc_type, 'invoice') = @docType");
+    rowParams.docType = docType;
+    countParams.docType = docType;
   }
   if (since) {
     where.push('created_at >= @since');
     countWhere.push('created_at >= @since');
     typeWhere.push('created_at >= @since');
-    params.since = since;
+    rowParams.since = since;
+    countParams.since = since;
+    typeParams.since = since;
   }
   const sqlWhere = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const sqlCountWhere = countWhere.length ? `WHERE ${countWhere.join(' AND ')}` : '';
   const sqlTypeWhere = typeWhere.length ? `WHERE ${typeWhere.join(' AND ')}` : '';
   const rows = db
     .prepare(`SELECT * FROM sends ${sqlWhere} ORDER BY created_at DESC, id DESC LIMIT @limit OFFSET @offset`)
-    .all({ ...params, limit, offset });
-  const counts = db
-    .prepare(`SELECT
-        COUNT(*) AS all_count,
-        SUM(status IN ('sent','delivered','read')) AS delivered_count,
-        SUM(status = 'failed') AS failed_count
-      FROM sends ${sqlCountWhere}`)
-    .get(params);
-  const typeRow = db
-    .prepare(`SELECT
-        SUM(doc_type = 'invoice') AS invoice_count,
-        SUM(doc_type = 'payment') AS payment_count
-      FROM sends ${sqlTypeWhere}`)
-    .get(since ? { since } : {});
+    .all(rowParams);
+  const countStmt = db.prepare(`SELECT
+      COUNT(*) AS all_count,
+      SUM(status IN ('sent','delivered','read')) AS delivered_count,
+      SUM(status = 'failed') AS failed_count
+    FROM sends ${sqlCountWhere}`);
+  const counts = Object.keys(countParams).length ? countStmt.get(countParams) : countStmt.get();
+  const typeStmt = db.prepare(`SELECT
+      SUM(COALESCE(doc_type, 'invoice') = 'invoice') AS invoice_count,
+      SUM(COALESCE(doc_type, 'invoice') = 'payment') AS payment_count
+    FROM sends ${sqlTypeWhere}`);
+  const typeRow = Object.keys(typeParams).length ? typeStmt.get(typeParams) : typeStmt.get();
   return {
     rows,
     counts: { all: counts?.all_count || 0, delivered: counts?.delivered_count || 0, failed: counts?.failed_count || 0 },

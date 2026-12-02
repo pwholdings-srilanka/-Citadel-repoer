@@ -160,9 +160,12 @@
     document.getElementById("foot").textContent = `Showing ${rows.length} of ${counts.all}`;
   }
 
+  let loadSeq = 0;
   async function load() {
+    const seq = ++loadSeq;
     const qs = new URLSearchParams({ search: S.search, status: S.status, range: S.range, type: docType() });
     const { ok, data } = await api(`/api/sent?${qs}`);
+    if (seq !== loadSeq) return;
     if (!ok) {
       banners.innerHTML = errBanner("Couldn’t load the sent history", "The portal server didn’t respond.", `<button class="btn ghost sm" type="button" data-act="retry">Try again</button>`);
       return;
@@ -187,6 +190,11 @@
     if (!btn || btn.dataset.tab === S.tab) return;
     S.tab = btn.dataset.tab;
     S.status = "all";
+    S.search = "";
+    const sq = document.getElementById("sq");
+    if (sq) sq.value = "";
+    const rowsEl = document.getElementById("rows");
+    if (rowsEl) rowsEl.innerHTML = '<tr><td colspan="7"><span class="sk" style="width:60%"></span></td></tr>';
     syncUrl();
     drawHeaderAndTabs();
     load();

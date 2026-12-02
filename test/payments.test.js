@@ -27,8 +27,41 @@ Module._load = function (request, parent, isMain) {
     return class MockDB {
       pragma() {}
       exec() {}
-      prepare() {
-        return { get: () => null, run: () => ({ changes: 0, lastInsertRowid: 0 }), all: () => [] };
+      prepare(sql) {
+        const expected = [...new Set([...sql.matchAll(/@(\w+)/g)].map((m) => m[1]))];
+        const positionalCount = (sql.match(/\?/g) || []).length;
+        const checkParams = (args) => {
+          if (positionalCount > 0) {
+            if (args.length !== positionalCount) {
+              throw new RangeError(`Expected ${positionalCount} positional params, got ${args.length} for SQL: ${sql}`);
+            }
+            return;
+          }
+          const arg = args[0];
+          if (expected.length === 0) {
+            if (arg !== undefined && (typeof arg !== 'object' || Object.keys(arg).length > 0)) {
+              throw new RangeError(`Too many parameter values were provided for SQL: ${sql}`);
+            }
+            return;
+          }
+          const keys = arg && typeof arg === 'object' ? Object.keys(arg) : [];
+          for (const k of keys) {
+            if (!expected.includes(k)) {
+              throw new RangeError(`Too many parameter values were provided (@${k}) for SQL: ${sql}`);
+            }
+          }
+        };
+        return {
+          get: (...args) => {
+            checkParams(args);
+            return null;
+          },
+          run: () => ({ changes: 0, lastInsertRowid: 0 }),
+          all: (...args) => {
+            checkParams(args);
+            return [];
+          },
+        };
       }
     };
   }
@@ -231,8 +264,8 @@ test('sender.preview and sender.start support docType payment with phoneOverride
   }
 });
 
-test('history.listSends supports docType filter and returns typeCounts safely', () => {
-  const payRes = history.listSends({ docType: 'payment' });
+test('history.listSends supports docType filter, search, since, and returns typeCounts safely', () => {
+  const payRes = history.listSends({ docType: 'payment', search: '8554', since: '2026-01-01T00:00:00Z' });
   assert.ok(Array.isArray(payRes.rows));
   assert.deepEqual(payRes.counts, { all: 0, delivered: 0, failed: 0 });
   assert.deepEqual(payRes.typeCounts, { invoice: 0, payment: 0 });
@@ -240,4 +273,8 @@ test('history.listSends supports docType filter and returns typeCounts safely', 
   const invRes = history.listSends({ docType: 'invoice' });
   assert.ok(Array.isArray(invRes.rows));
   assert.deepEqual(invRes.typeCounts, { invoice: 0, payment: 0 });
+
+  const allRes = history.listSends({});
+  assert.ok(Array.isArray(allRes.rows));
+  assert.deepEqual(allRes.typeCounts, { invoice: 0, payment: 0 });
 });
