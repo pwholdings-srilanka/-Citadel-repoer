@@ -78,8 +78,9 @@ function passcodeMatches(input) {
 }
 
 // ---- Public: static assets (CSS, JS, images). No data or secrets live here. ----
-app.use('/css', express.static(path.join(PUBLIC_DIR, 'css')));
-app.use('/js', express.static(path.join(PUBLIC_DIR, 'js')));
+const staticOpts = { setHeaders: (res) => res.set('Cache-Control', 'no-cache') };
+app.use('/css', express.static(path.join(PUBLIC_DIR, 'css'), staticOpts));
+app.use('/js', express.static(path.join(PUBLIC_DIR, 'js'), staticOpts));
 app.use('/img', express.static(path.join(PUBLIC_DIR, 'img')));
 
 // ---- Public routes ----
